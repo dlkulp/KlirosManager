@@ -67,6 +67,13 @@ function renderDetail(payload) {
   const resource = payload.resource;
   document.title = `${resource.title} | Kliros Manager`;
   document.querySelector("#detail-title").textContent = resource.title;
+  const statusTag = document.querySelector("#detail-status");
+  const statusLabel = {
+    unmoderated: "Unmoderated", rejected: "Rejected", replaced: "Replaced", deleted: "Deleted",
+  }[resource.Status] || "";
+  statusTag.hidden = !statusLabel;
+  statusTag.textContent = statusLabel;
+  statusTag.className = `status-tag status-${resource.Status}`;
   document.querySelector("#detail-original").textContent = payload.original_name || "";
   document.querySelector("#download-original").href = payload.download_url;
   document.querySelector("#download-count-value").textContent = String(resource.DownloadCount || 0);

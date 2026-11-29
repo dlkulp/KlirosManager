@@ -53,7 +53,9 @@ apiv1.post("/upload", isLoggedIn, uploadStrategy, async (req: any,res) => {
 		data: {
 			OriginalName: req.file.originalname,
 			UserID: req.session.user.UserID,
-			DisplayName: req.file.originalname
+			DisplayName: req.file.originalname,
+			ModerationFlags: [],
+			Status: ["admin", "moderator"].includes(req.session.user.UserType) ? "approved" : "unmoderated"
 		}
 	});
 	const blobName = `${resource.id}-${req.file.originalname}`;
@@ -75,8 +77,7 @@ apiv1.post("/scores/review", isLoggedIn, async (req: any, res) => {
 	const resources = await prisma.resource.findMany({
 		where: {
 			UserID: req.session.user.UserID,
-			Reviewed: false,
-			OR: [{ Deleted: false }, { Deleted: null }]
+			Status: "unmoderated"
 		},
 		select: {
 			DisplayName: true,
@@ -94,7 +95,7 @@ apiv1.delete("/scores/:id", isLoggedIn, async (req:any, res) => {
 	const score = await prisma.resource.findFirst({
 		where: {
 			id: Number(req.params.id),
-			OR: [{ Deleted: false }, { Deleted: null }],
+			Status: { not: "deleted" },
 			...(canDeleteAny ? {} : { UserID: user.UserID })
 		}
 	});
@@ -105,7 +106,7 @@ apiv1.delete("/scores/:id", isLoggedIn, async (req:any, res) => {
 					id: score.id
 				},
 				data: {
-					Deleted: true
+					Status: "deleted"
 				}
 			});
 			res.status(200).send({ message: `Soft-deleted resource: ${score.id}`, deleted: true });

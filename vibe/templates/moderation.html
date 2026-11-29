@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Moderation | Kliros Manager</title>
+  <link rel="stylesheet" href="/static/pico.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/site.js" defer></script>
+  <script src="/static/moderation.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Kliros Manager home"><span class="brand-mark" aria-hidden="true">K</span><span>Kliros Manager</span></a>
+      <nav class="site-nav" aria-label="Main navigation"><a href="/">Home</a><a href="/search">Search</a><a href="/import">Import score</a><a href="/profile">Profile</a></nav>
+      <div class="topbar-actions"><div id="account-controls" class="account-controls"></div></div>
+    </div>
+  </header>
+  <main class="page-shell moderation-shell">
+    <p class="eyebrow">Moderators</p>
+    <div class="moderation-heading">
+      <h1>Review uploads</h1>
+      <label>Show
+        <select id="moderation-flag-filter">
+          <option value="">All unmoderated uploads</option>
+          <option value="none">No flags</option>
+          <option value="not_sheet_music">Not sheet music</option>
+          <option value="near_duplicate">Near duplicate</option>
+          <option value="no_text">No text recognized</option>
+          <option value="title_match">Title matches</option>
+        </select>
+      </label>
+    </div>
+    <p id="moderation-error" class="request-error" role="alert" hidden></p>
+    <p id="moderation-status" class="action-status" role="status" aria-live="polite"></p>
+    <p id="moderation-empty" class="empty-state" hidden>Nothing is waiting for review.</p>
+    <div id="moderation-queue" class="moderation-queue"></div>
+  </main>
+</body>
+</html>

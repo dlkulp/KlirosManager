@@ -14,7 +14,7 @@ from typing import Any
 from flask import Flask, abort, jsonify, redirect, request, send_file, session, url_for
 from werkzeug.utils import secure_filename
 
-from data_manager import DataManager, FlagReportConflictError
+from data_manager import DataManager, FlagReportConflictError, ModerationConflictError, _now
 from service.UploadService import UploadService, UploadValidationError
 from service.FileProcessing import FileProcessing
 from settings_manager import SettingsManager
@@ -65,7 +65,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             if origin in app.config["CORS_ALLOWED_ORIGINS"]:
                 response.headers["Access-Control-Allow-Origin"] = origin
                 response.headers["Access-Control-Allow-Credentials"] = "true"
-                response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
+                response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
                 response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
                 response.headers["Access-Control-Expose-Headers"] = "Content-Disposition, ETag, Last-Modified"
                 response.headers["Access-Control-Max-Age"] = "600"
@@ -85,12 +85,32 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         user = data_manager.get_user(user_id) if isinstance(user_id, int) else None
         return user is not None and user.get("UserType") == "admin"
 
+    def is_moderator() -> bool:
+        return data_manager.is_moderator(session.get("user_id"))
+
+    def moderator_error(action: str):
+        if not is_logged_in():
+            return jsonify({"error": f"Log in to {action}."}), 401
+        if not is_moderator():
+            return jsonify({"error": "Moderator access is required."}), 403
+        return None
+
+    def login_user_by_email(email: Any) -> tuple[dict[str, Any] | None, str | None, int]:
+        if not isinstance(email, str) or "@" not in email.strip():
+            return None, "Enter a valid email address.", 400
+        user = data_manager.get_user_by_email(email)
+        if user is None:
+            return None, "No account uses that email address.", 401
+        session["user_id"] = user["UserID"]
+        return user, None, 200
+
     @app.post("/login")
     def demo_login():
-        demo_user = data_manager.get_user(1)
-        if demo_user is None:
-            abort(500)
-        session["user_id"] = demo_user["UserID"]
+        payload = request.get_json(silent=True)
+        email = payload.get("email") if isinstance(payload, dict) else request.form.get("email")
+        _, error, status = login_user_by_email(email)
+        if error:
+            return jsonify({"error": error}), status
         return redirect(request.referrer or url_for("home"))
 
     @app.post("/logout")
@@ -106,11 +126,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     @app.post("/api/login")
     def api_login():
-        demo_user = data_manager.get_user(1)
-        if demo_user is None:
-            abort(500)
-        session["user_id"] = demo_user["UserID"]
-        return jsonify({"logged_in": True, "user": demo_user})
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Send a JSON object."}), 400
+        user, error, status = login_user_by_email(payload.get("email"))
+        if error:
+            return jsonify({"error": error}), status
+        return jsonify({"logged_in": True, "user": user})
 
     @app.post("/api/logout")
     def api_logout():
@@ -158,11 +180,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         return jsonify({"flag_report_id": report["id"]}), 201
 
     @app.get("/api/admin/flag-reports")
-    def api_pending_flag_reports():
+    def api_flag_reports():
         if not is_logged_in():
             return jsonify({"error": "Log in to review flag reports."}), 401
         if not is_admin():
             return jsonify({"error": "Admin access is required."}), 403
+        try:
+            rows = data_manager.flag_reports(request.args.get("status", "pending"))
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
         reports = [
             {
                 **report,
@@ -171,23 +197,20 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "metadata": _resource_metadata_view(report["resource"]),
                 },
             }
-            for report in data_manager.pending_flag_reports()
+            for report in rows
         ]
         return jsonify({"flag_reports": reports})
 
-    @app.patch("/api/admin/flag-reports/<int:report_id>/resolve")
-    def api_resolve_flag_report(report_id: int):
+    def update_flag_report(report_id: int, action: str, change):
         if not is_logged_in():
-            return jsonify({"error": "Log in to resolve flag reports."}), 401
+            return jsonify({"error": f"Log in to {action} flag reports."}), 401
         if not is_admin():
             return jsonify({"error": "Admin access is required."}), 403
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return jsonify({"error": "Send a JSON object."}), 400
         try:
-            report = data_manager.resolve_flag_report(
-                report_id, session["user_id"], payload.get("is_sustained"), payload.get("resolution_notes", ""),
-            )
+            report = change(payload)
         except FlagReportConflictError as error:
             return jsonify({"error": str(error)}), 409
         except PermissionError as error:
@@ -198,6 +221,23 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return jsonify({"error": "Flag report not found."}), 404
         return jsonify({"flag_report": report})
 
+    @app.patch("/api/admin/flag-reports/<int:report_id>/notes")
+    def api_save_flag_report_notes(report_id: int):
+        return update_flag_report(report_id, "update", lambda payload: data_manager.save_flag_report_notes(
+            report_id, session["user_id"], payload.get("resolution_notes"),
+        ))
+
+    @app.patch("/api/admin/flag-reports/<int:report_id>/resolve")
+    def api_resolve_flag_report(report_id: int):
+        def resolve(payload):
+            # Omitting resolution_notes keeps the admin's saved draft notes; null is invalid.
+            notes = payload.get("resolution_notes")
+            if "resolution_notes" in payload and notes is None:
+                raise ValueError("Notes must be a string of at most 2000 characters.")
+            return data_manager.resolve_flag_report(report_id, session["user_id"], payload.get("is_sustained"), notes)
+
+        return update_flag_report(report_id, "resolve", resolve)
+
     @app.get("/")
     def home():
         return send_file(PROJECT_ROOT / "templates" / "index.html", mimetype="text/html")
@@ -205,7 +245,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.get("/api/latest")
     @app.get("/api/latest/<int:count>")
     def latest_data(count: int = 3):
-        resources = sorted(data_manager.visible_resources(), key=lambda row: row["id"], reverse=True)
+        resources = sorted(
+            data_manager.public_resources(), key=lambda row: (row["UploadDate"], row["id"]), reverse=True,
+        )
         recent_works = [
             {
                 **_resource_view(row, url_for),
@@ -290,18 +332,31 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if user is None:
             return jsonify({"error": "User not found."}), 404
         is_owner = logged_in and user_id == session["user_id"]
+        viewer_id = session["user_id"] if logged_in else None
         resources = {
             row["id"]: {
                 **_resource_view(row, url_for),
                 "metadata": _resource_metadata_view(row),
             }
-            for row in data_manager.visible_resources()
+            for row in data_manager.resources_visible_to(viewer_id)
         }
-        uploads = sorted(
-            (resource for resource in resources.values() if resource.get("UserID") == user_id),
-            key=lambda resource: resource["id"],
-            reverse=True,
-        )
+        if is_owner:
+            reasons = {row["Code"]: row["DisplayMessage"] for row in data_manager.rejection_reasons()}
+            upload_rows = data_manager.owner_uploads(user_id)
+            uploads = [
+                {
+                    **_resource_view(row, url_for),
+                    "metadata": _resource_metadata_view(row),
+                    "status_message": _status_message(row, reasons),
+                }
+                for row in upload_rows
+            ]
+        else:
+            uploads = [
+                resource for resource in resources.values()
+                if resource.get("UserID") == user_id and resource["Status"] == "approved"
+            ]
+        uploads.sort(key=lambda resource: (resource["UploadDate"], resource["id"]), reverse=True)
         profile_payload = {
             "user": user if is_owner else {
                 key: user[key] for key in ("UserID", "Name", "JoinedAt", "UserType")
@@ -415,12 +470,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     @app.get("/library/<int:resource_id>")
     def library_detail(resource_id: int):
+        replacement_id = data_manager.replacement_target(resource_id)
+        if replacement_id is not None:
+            return redirect(url_for("library_detail", resource_id=replacement_id), code=301)
         if _get_resource(data_manager, resource_id) is None:
             abort(404)
         return send_file(PROJECT_ROOT / "templates" / "detail.html", mimetype="text/html")
 
     @app.get("/api/library/<int:resource_id>")
     def library_detail_data(resource_id: int):
+        replacement_id = data_manager.replacement_target(resource_id)
+        if replacement_id is not None:
+            return redirect(url_for("library_detail_data", resource_id=replacement_id), code=301)
         resource = _get_resource_row(data_manager, resource_id)
         if resource is None:
             abort(404)
@@ -581,7 +642,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def serve_library_thumbnail(resource_id: int, height: int):
         if height not in (300, 600):
             abort(404)
-        resource = _get_resource(data_manager, resource_id)
+        user_id = session.get("user_id")
+        resource = data_manager.thumbnail_resource(resource_id, user_id if isinstance(user_id, int) else None)
         if resource is None:
             abort(404)
         source_value = resource.get("Source")
@@ -644,12 +706,16 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         # Ensures the uploads folder exists before duplicate checks.
         settings.storage_path()
-        visible_resources = data_manager.visible_resources()
+        uploader_id = session["user_id"]
+        visible_resources = data_manager.resources_visible_to(uploader_id)
+        live_resources = [row for row in data_manager.rows("resource") if row["Status"] != "deleted"]
 
         duplicate = data_manager.find_resource_by_file_hash(file_hash)
         if duplicate:
-            return _duplicate_response(duplicate, "sha256", url_for, file_hash=file_hash)
+            visible = any(row["id"] == duplicate["id"] for row in visible_resources)
+            return _duplicate_response(duplicate if visible else None, url_for, file_hash=file_hash)
 
+        moderation_flags: list[dict[str, Any]] = []
         with tempfile.TemporaryDirectory(prefix="kliros-import-") as temporary_folder:
             candidate_path = Path(temporary_folder) / f"candidate{Path(original_name).suffix.lower()}"
             candidate_path.write_bytes(file_bytes)
@@ -660,53 +726,41 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 return jsonify({"status": "error", "error": f"First-page analysis failed: {error}"}), 500
 
             if visual_hash:
-                duplicate = next((
-                    candidate_resource for candidate_resource in visible_resources
-                    if candidate_resource.get("VisualHash") and candidate_resource["VisualHash"].casefold() == visual_hash.casefold()
-                ), None)
-                if duplicate:
-                    return _duplicate_response(duplicate, "phash", url_for, file_hash=file_hash, visual_hash=visual_hash)
-
-                reference_hashes, reference_error = file_processing.reference_image_hashes(
-                    settings.reference_image_path()
-                )
-                if reference_error:
-                    return jsonify({
-                        "status": "error",
-                        "error": reference_error,
-                    }), 500
-                distances = [
-                    (distance, reference["name"])
-                    for reference in reference_hashes
-                    if (distance := FileProcessing.hamming_distance(visual_hash, reference["visual_hash"])) is not None
-                ]
-                if not distances:
-                    return jsonify({
-                        "status": "error",
-                        "error": "The uploaded page could not be compared with the reference images.",
-                    }), 500
-                reference_distance, closest_reference = min(distances)
                 invalid_threshold = settings.get("invalid_hamming_distance")
-                if reference_distance > invalid_threshold:
-                    return jsonify({
-                        "status": "rejected",
-                        "reason": "not_sheet_music",
-                        "error": (
-                            "This page does not appear to be sheet music "
-                            f"(closest dHash distance {reference_distance} to {closest_reference}, "
-                            f"limit {invalid_threshold})."
-                        ),
-                        "debug": {
-                            "file_hash": file_hash,
-                            "visual_hash": visual_hash,
-                            "ocr_text": "",
-                        },
-                        "reference_check": {
+                if invalid_threshold != -1:
+                    reference_hashes, reference_error = file_processing.reference_image_hashes(
+                        settings.reference_image_path()
+                    )
+                    if reference_error:
+                        return jsonify({
+                            "status": "error",
+                            "error": reference_error,
+                        }), 500
+                    distances = [
+                        (distance, reference["name"])
+                        for reference in reference_hashes
+                        if (distance := FileProcessing.hamming_distance(visual_hash, reference["visual_hash"])) is not None
+                    ]
+                    if not distances:
+                        return jsonify({
+                            "status": "error",
+                            "error": "The uploaded page could not be compared with the reference images.",
+                        }), 500
+                    reference_distance, closest_reference = min(distances)
+                    if reference_distance > invalid_threshold:
+                        moderation_flags.append({
+                            "code": "not_sheet_music",
                             "hamming_distance": reference_distance,
                             "reference_image": closest_reference,
-                            "threshold": invalid_threshold,
-                        },
-                    }), 422
+                        })
+                near_duplicates = FileProcessing._find_matches(
+                    visual_hash, live_resources, candidate_path, settings.get("max_hamming_distance"),
+                )
+                if near_duplicates:
+                    moderation_flags.append({
+                        "code": "near_duplicate",
+                        "resource_ids": [match["resource_id"] for match in near_duplicates],
+                    })
 
             try:
                 result = file_processing.process_image(
@@ -753,15 +807,26 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         display_name = next((line.strip() for line in ocr_text.splitlines() if line.strip()), "")
         if not display_name:
             display_name = Path(saved_upload["original_name"]).stem
+        if not ocr_text.strip():
+            moderation_flags.append({"code": "no_text"})
+        title_match = data_manager.title_match_flag(display_name[:255])
+        if title_match:
+            moderation_flags.append(title_match)
+        review_values = (
+            {"Status": "approved", "ReviewerId": uploader_id, "ReviewedAt": _now()}
+            if is_moderator() else {"Status": "unmoderated"}
+        )
         try:
             created_resource = data_manager.insert_resource({
                 "OriginalName": saved_upload["original_name"],
                 "DisplayName": display_name[:255],
                 "MetaData": stored_metadata,
                 "Source": str(saved_upload["path"].resolve()),
-                "UserID": session.get("user_id", 1),
+                "UserID": uploader_id,
                 "VisualHash": result.get("visual_hash"),
                 "FileHash": saved_upload["file_hash"],
+                "ModerationFlags": moderation_flags,
+                **review_values,
             })
         except Exception as error:
             saved_path.unlink(missing_ok=True)
@@ -812,7 +877,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             abort(404)
         matches = FileProcessing.rank_similar_resources(
             resource,
-            data_manager.visible_resources(),
+            data_manager.resources_visible_to(session["user_id"]),
             settings.get("max_hamming_distance"),
         )
         for match in matches:
@@ -829,6 +894,210 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "import_complete": not matches,
         })
 
+    def metadata_error(metadata_values: Any) -> str | None:
+        if not isinstance(metadata_values, dict):
+            return "Metadata must be an object."
+        allowed_fields = {definition["Name"] for definition in data_manager.metadata_definitions()}
+        unknown_fields = set(metadata_values) - allowed_fields
+        if unknown_fields:
+            return f"Unknown metadata fields: {', '.join(sorted(unknown_fields))}"
+        return None
+
+    def moderation_call(action):
+        """Runs a moderation data call and maps its errors to HTTP responses."""
+        try:
+            return action(), None
+        except ModerationConflictError as error:
+            return None, (jsonify({"error": str(error)}), 409)
+        except PermissionError as error:
+            return None, (jsonify({"error": str(error)}), 403)
+        except ValueError as error:
+            return None, (jsonify({"error": str(error)}), 400)
+
+    def moderated_resource_view(row: dict[str, Any]) -> dict[str, Any]:
+        return {**_resource_view(row, url_for), "metadata": _resource_metadata_view(row)}
+
+    @app.get("/moderation")
+    def moderation_page():
+        return send_file(PROJECT_ROOT / "templates" / "moderation.html", mimetype="text/html")
+
+    @app.get("/admin/flags")
+    def flags_page():
+        return send_file(PROJECT_ROOT / "templates" / "flags.html", mimetype="text/html")
+
+    @app.get("/api/moderation/queue")
+    def api_moderation_queue():
+        if (error := moderator_error("review uploads")):
+            return error
+        items = [
+            {
+                "resource": moderated_resource_view(item["resource"]),
+                "flags": item["resource"].get("ModerationFlags") or [],
+                "uploader": item["uploader"],
+                "related_resources": [moderated_resource_view(row) for row in item["related_resources"]],
+                "related_works": [_work_view(work) for work in item["related_works"]],
+                "work": _work_view(item["work"]) if item["work"] else None,
+            }
+            for item in data_manager.moderation_queue(request.args.get("flag") or None)
+        ]
+        return jsonify({"items": items})
+
+    @app.get("/api/moderation/rejection-reasons")
+    def api_rejection_reasons():
+        if (error := moderator_error("review uploads")):
+            return error
+        return jsonify({"reasons": data_manager.rejection_reasons()})
+
+    def moderation_payload() -> tuple[dict[str, Any] | None, Any]:
+        if (error := moderator_error("moderate uploads")):
+            return None, error
+        payload = request.get_json(silent=True)
+        if payload is None and not request.data:
+            payload = {}
+        if not isinstance(payload, dict):
+            return None, (jsonify({"error": "Send a JSON object."}), 400)
+        return payload, None
+
+    def resource_result(resource: dict[str, Any] | None, error: Any):
+        if error:
+            return error
+        if resource is None:
+            return jsonify({"error": "Work not found."}), 404
+        return jsonify({"resource": moderated_resource_view(resource)})
+
+    @app.post("/api/moderation/resources/<int:resource_id>/approve")
+    def api_approve_resource(resource_id: int):
+        payload, error = moderation_payload()
+        if error:
+            return error
+        display_name = payload.get("DisplayName")
+        if display_name is not None and (
+            not isinstance(display_name, str) or not display_name.strip() or len(display_name.strip()) > 255
+        ):
+            return jsonify({"error": "Title must contain 1 to 255 characters."}), 400
+        metadata_values = payload.get("metadata", {})
+        if (message := metadata_error(metadata_values)):
+            return jsonify({"error": message}), 400
+        return resource_result(*moderation_call(lambda: data_manager.approve_resource(
+            resource_id, session["user_id"],
+            display_name.strip() if isinstance(display_name, str) else None,
+            metadata_values,
+        )))
+
+    @app.post("/api/moderation/resources/<int:resource_id>/reject")
+    def api_reject_resource(resource_id: int):
+        payload, error = moderation_payload()
+        if error:
+            return error
+        return resource_result(*moderation_call(lambda: data_manager.reject_resource(
+            resource_id, session["user_id"], payload.get("reason"), payload.get("notes", ""),
+        )))
+
+    @app.post("/api/moderation/resources/<int:resource_id>/replace")
+    def api_replace_resource(resource_id: int):
+        payload, error = moderation_payload()
+        if error:
+            return error
+        replacement_id = payload.get("replacement_id")
+        if type(replacement_id) is not int:
+            return jsonify({"error": "replacement_id must be a resource id."}), 400
+        return resource_result(*moderation_call(lambda: data_manager.replace_resource(
+            resource_id, replacement_id, session["user_id"],
+        )))
+
+    @app.put("/api/moderation/resources/<int:resource_id>/work")
+    def api_link_resource_work(resource_id: int):
+        payload, error = moderation_payload()
+        if error:
+            return error
+        work_id = payload.get("work_id")
+        if work_id is not None and type(work_id) is not int:
+            return jsonify({"error": "work_id must be a work id or null."}), 400
+        return resource_result(*moderation_call(lambda: data_manager.link_resource_work(
+            resource_id, work_id, session["user_id"],
+        )))
+
+    @app.get("/api/works")
+    def api_list_works():
+        return jsonify({"works": [_work_view(work) for work in data_manager.list_works(request.args.get("q", ""))]})
+
+    @app.get("/api/works/<int:work_id>")
+    def api_get_work(work_id: int):
+        work = data_manager.get_work(work_id)
+        if work is None:
+            return jsonify({"error": "Work not found."}), 404
+        resources = [
+            moderated_resource_view(row)
+            for row in data_manager.public_resources()
+            if row.get("WorkID") == work_id
+        ]
+        return jsonify({"work": _work_view(work), "resources": resources})
+
+    def work_result(work: dict[str, Any] | None, error: Any, status: int = 200):
+        if error:
+            return error
+        if work is None:
+            return jsonify({"error": "Work not found."}), 404
+        return jsonify({"work": _work_view(work)}), status
+
+    @app.post("/api/works")
+    def api_create_work():
+        payload, error = moderation_payload()
+        if error:
+            return error
+        metadata_values = payload.get("metadata", {})
+        if (message := metadata_error(metadata_values)):
+            return jsonify({"error": message}), 400
+        work, error = moderation_call(lambda: data_manager.create_work(
+            session["user_id"], payload.get("name"), payload.get("description", ""),
+            metadata_values, payload.get("aliases"),
+        ))
+        return work_result(work, error, 201)
+
+    @app.patch("/api/works/<int:work_id>")
+    def api_update_work(work_id: int):
+        payload, error = moderation_payload()
+        if error:
+            return error
+        metadata_values = payload.get("metadata", {})
+        if (message := metadata_error(metadata_values)):
+            return jsonify({"error": message}), 400
+        return work_result(*moderation_call(lambda: data_manager.update_work(
+            work_id, session["user_id"], payload.get("name"), payload.get("description"), metadata_values,
+        )))
+
+    @app.post("/api/works/<int:work_id>/aliases")
+    def api_add_work_alias(work_id: int):
+        payload, error = moderation_payload()
+        if error:
+            return error
+        alias, error = moderation_call(lambda: data_manager.add_work_alias(
+            work_id, session["user_id"], payload.get("name"), payload.get("language"),
+        ))
+        if error:
+            return error
+        if alias is None:
+            return jsonify({"error": "Work not found."}), 404
+        return jsonify({"alias": {"id": alias["id"], "Name": alias["Name"], "Language": alias["Language"]}}), 201
+
+    @app.delete("/api/works/<int:work_id>/aliases/<int:alias_id>")
+    def api_remove_work_alias(work_id: int, alias_id: int):
+        if (error := moderator_error("edit works")):
+            return error
+        if not data_manager.remove_work_alias(work_id, alias_id, session["user_id"]):
+            return jsonify({"error": "Alias not found."}), 404
+        return jsonify({"deleted": True, "alias_id": alias_id})
+
+    @app.post("/api/works/<int:work_id>/merge")
+    def api_merge_works(work_id: int):
+        payload, error = moderation_payload()
+        if error:
+            return error
+        into_id = payload.get("into_id")
+        if type(into_id) is not int:
+            return jsonify({"error": "into_id must be a work id."}), 400
+        return work_result(*moderation_call(lambda: data_manager.merge_works(work_id, into_id, session["user_id"])))
+
     @app.errorhandler(413)
     def request_too_large(_error):
         return jsonify({"status": "error", "error": "File is too large. Maximum upload size is 25 MB."}), 413
@@ -842,7 +1111,8 @@ def _get_resource(data_manager: DataManager, resource_id: int) -> dict[str, Any]
 
 
 def _get_resource_row(data_manager: DataManager, resource_id: int) -> dict[str, Any] | None:
-    return next((row for row in data_manager.visible_resources() if row["id"] == resource_id), None)
+    user_id = session.get("user_id")
+    return data_manager.resource_visible_to(resource_id, user_id if isinstance(user_id, int) else None)
 
 
 def _resource_metadata_view(resource: dict[str, Any]) -> dict[str, str]:
@@ -872,7 +1142,7 @@ def _resource_view(resource: dict[str, Any], url_builder) -> dict[str, Any]:
     )
     return {
          # resource minus the metadata property
-        **{key: value for key, value in resource.items() if key != "MetaData"},
+        **{key: value for key, value in resource.items() if key not in {"MetaData", "ModerationFlags"}},
         "title": resource.get("DisplayName") or Path(resource.get("OriginalName") or "Untitled").stem,
         "thumbnail_url": thumbnail_url,
         "thumbnail_srcset": thumbnail_srcset,
@@ -882,18 +1152,59 @@ def _resource_view(resource: dict[str, Any], url_builder) -> dict[str, Any]:
     }
 
 
+def _status_message(resource: dict[str, Any], rejection_reasons: dict[str, str]) -> str | None:
+    """Explains a non-approved upload to its owner."""
+    status = resource["Status"]
+    if status == "unmoderated":
+        return "Waiting for moderator review."
+    if status == "rejected":
+        reason = rejection_reasons.get(resource.get("RejectionReasonCode") or "", "Rejected")
+        notes = resource.get("RejectionNotes")
+        return f"Rejected: {reason}" + (f". {notes}" if notes else "")
+    if status == "replaced":
+        return f"Replaced by score #{resource.get('ReplacedBy')}."
+    return None
+
+
+def _work_view(work: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": work["id"],
+        "Name": work["Name"],
+        "Description": work.get("Description") or "",
+        "CreatedAt": work["CreatedAt"],
+        "metadata": _resource_metadata_view(work),
+        "aliases": [
+            {"id": alias["id"], "Name": alias["Name"], "Language": alias.get("Language")}
+            for alias in work.get("aliases", [])
+        ],
+    }
+
+
 def _duplicate_response(
-    resource: dict[str, Any],
-    match_type: str,
+    resource: dict[str, Any] | None,
     url_builder,
     *,
     file_hash: str | None = None,
-    visual_hash: str | None = None,
 ) -> Any:
+    """A SHA-256 match; details are shared only when the uploader can open the existing resource."""
+    debug = {"file_hash": file_hash, "visual_hash": None, "ocr_text": ""}
+    if resource is None:
+        return jsonify({
+            "status": "duplicate",
+            "match_type": "sha256",
+            "message": "This file has already been uploaded and is not available to you.",
+            "debug": debug,
+        })
+    message = (
+        "This file has already been uploaded and is waiting for review."
+        if resource["Status"] == "unmoderated"
+        else "This file has already been uploaded."
+    )
     return jsonify({
         "status": "duplicate",
-        "match_type": match_type,
-        "debug": {"file_hash": file_hash, "visual_hash": visual_hash, "ocr_text": ""},
+        "match_type": "sha256",
+        "message": message,
+        "debug": debug,
         "duplicate": {
             "resource_id": resource["id"],
             "title": resource.get("DisplayName") or Path(resource.get("OriginalName") or "Untitled").stem,

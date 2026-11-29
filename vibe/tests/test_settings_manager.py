@@ -48,13 +48,15 @@ class SettingsManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-negative"):
             SettingsManager(self.settings_path, project_root=self.root)
 
-    def test_invalid_hamming_distance_must_fit_the_64_bit_hash(self):
-        for value in (-1, 65, True):
+    def test_invalid_hamming_distance_must_fit_the_64_bit_hash_or_be_off(self):
+        for value in (-2, 65, True):
             with self.subTest(value=value):
                 self.settings_path.write_text(json.dumps({"invalid_hamming_distance": value}), encoding="utf-8")
 
                 with self.assertRaisesRegex(ValueError, "between 0 and 64"):
                     SettingsManager(self.settings_path, project_root=self.root)
+        self.settings_path.write_text(json.dumps({"invalid_hamming_distance": -1}), encoding="utf-8")
+        self.assertEqual(SettingsManager(self.settings_path, project_root=self.root).get("invalid_hamming_distance"), -1)
 
     def test_reference_image_path_must_be_non_empty(self):
         self.settings_path.write_text(json.dumps({"reference_image_path": "  "}), encoding="utf-8")

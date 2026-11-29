@@ -48,9 +48,9 @@ class SettingsManager:
         if (
             isinstance(invalid_threshold, bool)
             or not isinstance(invalid_threshold, int)
-            or not 0 <= invalid_threshold <= 64
+            or not -1 <= invalid_threshold <= 64
         ):
-            raise ValueError("invalid_hamming_distance must be an integer between 0 and 64.")
+            raise ValueError("invalid_hamming_distance must be -1 (off) or an integer between 0 and 64.")
         reference_image_path = self._settings["reference_image_path"]
         if not isinstance(reference_image_path, str) or not reference_image_path.strip():
             raise ValueError("reference_image_path must be a non-empty path.")

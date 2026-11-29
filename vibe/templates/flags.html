@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Flags | Kliros Manager</title>
+  <link rel="stylesheet" href="/static/pico.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/site.js" defer></script>
+  <script src="/static/flags.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Kliros Manager home"><span class="brand-mark" aria-hidden="true">K</span><span>Kliros Manager</span></a>
+      <nav class="site-nav" aria-label="Main navigation"><a href="/">Home</a><a href="/search">Search</a><a href="/import">Import score</a><a href="/profile">Profile</a></nav>
+      <div class="topbar-actions"><div id="account-controls" class="account-controls"></div></div>
+    </div>
+  </header>
+  <main class="page-shell moderation-shell">
+    <p class="eyebrow">Admins</p>
+    <div class="moderation-heading">
+      <h1>Content flags</h1>
+      <div class="flag-tabs" role="tablist" aria-label="Flag status">
+        <button id="flags-tab-pending" class="account-button" type="button" role="tab" aria-selected="true">Pending</button>
+        <button id="flags-tab-resolved" class="account-button" type="button" role="tab" aria-selected="false">Resolved</button>
+      </div>
+    </div>
+    <p class="muted-copy">Open a score to edit its metadata or delete it, or combine it into a better copy from its card. Then record what you did and your decision here.</p>
+    <p id="flags-error" class="request-error" role="alert" hidden></p>
+    <p id="flags-status" class="action-status" role="status" aria-live="polite"></p>
+    <p id="flags-empty" class="empty-state" hidden>No flags to show.</p>
+    <div id="flag-reports" class="moderation-queue"></div>
+  </main>
+</body>
+</html>

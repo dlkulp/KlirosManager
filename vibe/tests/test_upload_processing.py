@@ -39,16 +39,16 @@ class UploadRouteTests(unittest.TestCase):
         return b"%PDF-1.4\n% controlled route test\n"
 
     def login_demo(self):
-        return self.client.post("/login")
+        return self.client.post("/login", json={"email": "admin@kliros.invalid"})
 
     def test_flag_reports_allow_anonymous_and_session_users_without_identity_spoofing(self):
         manager = self.app.extensions["data_manager"]
-        resource = manager.insert_resource({"OriginalName": "score.pdf", "UserID": 1})
+        resource = manager.insert_resource({"Status": "approved", "OriginalName": "score.pdf", "UserID": 1})
         reasons = self.client.get("/api/flag-report-reasons")
         self.assertEqual(reasons.status_code, 200)
         self.assertEqual(
             [reason["Code"] for reason in reasons.get_json()["reasons"]],
-            ["copyright", "inappropriate", "not_church_music", "metadata_mismatch", "other"],
+            ["copyright", "inappropriate", "not_church_music", "metadata_mismatch", "duplicate", "other"],
         )
         self.assertTrue(all(reason["DisplayMessage"] for reason in reasons.get_json()["reasons"]))
         endpoint = f"/api/library/{resource['id']}/flags"
@@ -68,7 +68,7 @@ class UploadRouteTests(unittest.TestCase):
 
     def test_flag_reason_codes_and_messages_come_from_the_table(self):
         manager = self.app.extensions["data_manager"]
-        resource = manager.insert_resource({"OriginalName": "score.pdf", "UserID": 1})
+        resource = manager.insert_resource({"Status": "approved", "OriginalName": "score.pdf", "UserID": 1})
         database_path = self.root / "db.json"
         database = json.loads(database_path.read_text(encoding="utf-8"))
         database["tables"]["flag_report_reasons"]["rows"][0]["DisplayMessage"] = "Updated rights label"
@@ -83,7 +83,7 @@ class UploadRouteTests(unittest.TestCase):
 
     def test_flag_reports_reject_invalid_requests_and_missing_or_deleted_scores(self):
         manager = self.app.extensions["data_manager"]
-        resource = manager.insert_resource({"OriginalName": "score.pdf", "UserID": 1})
+        resource = manager.insert_resource({"Status": "approved", "OriginalName": "score.pdf", "UserID": 1})
         endpoint = f"/api/library/{resource['id']}/flags"
         for payload in ([], {}, {"reason": ["other"]}, {"reason": "unknown"},
                         {"reason": "other", "notes": None}, {"reason": "other", "notes": "x" * 2001}):
@@ -99,7 +99,7 @@ class UploadRouteTests(unittest.TestCase):
 
     def test_flag_review_and_resolution_are_admin_only_and_keep_resolved_history(self):
         manager = self.app.extensions["data_manager"]
-        resource = manager.insert_resource({"OriginalName": "score.pdf", "UserID": 3, "MetaData": {"Language": "English"}})
+        resource = manager.insert_resource({"Status": "approved", "OriginalName": "score.pdf", "UserID": 3, "MetaData": {"Language": "English"}})
         first = manager.create_flag_report(resource["id"], None, "copyright", "First")
         second = manager.create_flag_report(resource["id"], 3, "other", "Second")
         queue_url = "/api/admin/flag-reports"
@@ -128,16 +128,90 @@ class UploadRouteTests(unittest.TestCase):
         self.assertEqual(self.client.patch(resolve_url, json={"is_sustained": False}).status_code, 409)
         self.assertEqual(self.client.get(queue_url).get_json()["flag_reports"][0]["id"], second["id"])
         manager.delete_resource(resource["id"], 1)
-        self.assertTrue(self.client.get(queue_url).get_json()["flag_reports"][0]["resource"]["Deleted"])
+        self.assertEqual(self.client.get(queue_url).get_json()["flag_reports"][0]["resource"]["Status"], "deleted")
         dismissed = self.client.patch(f"{queue_url}/{second['id']}/resolve", json={"is_sustained": False})
         self.assertEqual(dismissed.status_code, 200)
         self.assertFalse(dismissed.get_json()["flag_report"]["IsSustained"])
         self.assertEqual(self.client.get(queue_url).get_json(), {"flag_reports": []})
         self.assertEqual(len(DataManager(self.root / "db.json").rows("flag_reports")), 2)
 
+    def test_admin_saves_flag_notes_without_resolving_and_reviews_resolved_history(self):
+        manager = self.app.extensions["data_manager"]
+        resource = manager.insert_resource({"Status": "approved", "OriginalName": "score.pdf", "UserID": 3})
+        first = manager.create_flag_report(resource["id"], None, "copyright", "")
+        second = manager.create_flag_report(resource["id"], 3, "other", "")
+        notes_url = f"/api/admin/flag-reports/{first['id']}/notes"
+        for user_id, status in ((None, 401), (2, 403), (3, 403)):
+            with self.client.session_transaction() as session_data:
+                session_data["user_id"] = user_id
+            self.assertEqual(self.client.patch(notes_url, json={"resolution_notes": "x"}).status_code, status)
+        self.login_demo()
+        for payload in ([], {}, {"resolution_notes": None}, {"resolution_notes": "x" * 2001}):
+            self.assertEqual(self.client.patch(notes_url, json=payload).status_code, 400)
+        self.assertEqual(self.client.patch("/api/admin/flag-reports/999/notes", json={"resolution_notes": ""}).status_code, 404)
+
+        saved = self.client.patch(notes_url, json={"resolution_notes": " Fixing the composer "})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.get_json()["flag_report"]["ResolutionNotes"], "Fixing the composer")
+        self.assertIsNone(saved.get_json()["flag_report"]["ResolutionDate"])
+        pending = self.client.get("/api/admin/flag-reports?status=pending").get_json()["flag_reports"]
+        self.assertEqual([row["id"] for row in pending], [first["id"], second["id"]])
+        self.assertEqual(pending[0]["ResolutionNotes"], "Fixing the composer")
+        self.assertIsNone(pending[0]["reporter"])
+        self.assertEqual(pending[1]["reporter"], {"UserID": 3, "Name": "Local User"})
+        self.assertIsNone(pending[0]["resolver"])
+
+        resolve_url = f"/api/admin/flag-reports/{first['id']}/resolve"
+        self.assertEqual(self.client.patch(resolve_url, json={"is_sustained": True}).status_code, 200)
+        self.assertEqual(manager.rows("flag_reports")[0]["ResolutionNotes"], "Fixing the composer")
+        self.assertEqual(self.client.patch(notes_url, json={"resolution_notes": "late"}).status_code, 409)
+        self.client.patch(f"/api/admin/flag-reports/{second['id']}/resolve", json={"is_sustained": False, "resolution_notes": ""})
+
+        resolved = self.client.get("/api/admin/flag-reports?status=resolved").get_json()["flag_reports"]
+        self.assertEqual([row["id"] for row in resolved], [second["id"], first["id"]])
+        self.assertEqual(resolved[1]["resolver"], {"UserID": 1, "Name": "Local Admin"})
+        self.assertTrue(resolved[1]["IsSustained"])
+        self.assertIn("thumbnail_url", resolved[1]["resource"])
+        self.assertEqual(resolved[1]["resource"]["detail_url"], f"/library/{resource['id']}")
+        self.assertEqual(self.client.get("/api/admin/flag-reports").get_json(), {"flag_reports": []})
+        self.assertEqual(self.client.get("/api/admin/flag-reports?status=other").status_code, 400)
+
+    def test_admin_combines_a_flagged_score_and_keeps_the_flag_pending(self):
+        manager = self.app.extensions["data_manager"]
+        flagged = manager.insert_resource({"Status": "approved", "OriginalName": "copy.pdf", "UserID": 3})
+        kept = manager.insert_resource({"Status": "approved", "OriginalName": "better.pdf", "UserID": 3})
+        report = manager.create_flag_report(flagged["id"], None, "duplicate", "Same edition")
+        self.login_demo()
+
+        combined = self.client.post(
+            f"/api/moderation/resources/{flagged['id']}/replace", json={"replacement_id": kept["id"]},
+        )
+        self.assertEqual(combined.status_code, 200)
+        notes = self.client.patch(
+            f"/api/admin/flag-reports/{report['id']}/notes",
+            json={"resolution_notes": f"Combined into score #{kept['id']}."},
+        )
+
+        self.assertEqual(notes.status_code, 200)
+        pending = self.client.get("/api/admin/flag-reports").get_json()["flag_reports"]
+        self.assertEqual([row["id"] for row in pending], [report["id"]])
+        self.assertEqual(pending[0]["resource"]["Status"], "replaced")
+        self.assertEqual(pending[0]["resource"]["ReplacedBy"], kept["id"])
+        self.assertEqual(pending[0]["ResolutionNotes"], f"Combined into score #{kept['id']}.")
+        resolved = self.client.patch(f"/api/admin/flag-reports/{report['id']}/resolve", json={"is_sustained": True})
+        self.assertEqual(resolved.status_code, 200)
+
+    def test_flags_page_serves_the_admin_review_shell(self):
+        response = self.client.get("/admin/flags")
+        self.assertEqual(response.status_code, 200)
+        page = response.get_data(as_text=True)
+        response.close()
+        self.assertIn('src="/static/flags.js"', page)
+        self.assertIn('id="flag-reports"', page)
+
     def test_flag_resolution_requires_boolean_and_bounded_notes(self):
         manager = self.app.extensions["data_manager"]
-        resource = manager.insert_resource({"OriginalName": "score.pdf", "UserID": 1})
+        resource = manager.insert_resource({"Status": "approved", "OriginalName": "score.pdf", "UserID": 1})
         report = manager.create_flag_report(resource["id"], None, "other", "")
         self.login_demo()
         endpoint = f"/api/admin/flag-reports/{report['id']}/resolve"
@@ -217,7 +291,7 @@ class UploadRouteTests(unittest.TestCase):
         self.assertEqual(self.app.extensions["data_manager"].get_user(3)["UserType"], "regular")
 
     def test_session_cookie_sets_configured_samesite_and_secure_flags(self):
-        local_cookie = self.client.post("/api/login").headers["Set-Cookie"]
+        local_cookie = self.client.post("/api/login", json={"email": "admin@kliros.invalid"}).headers["Set-Cookie"]
         self.assertIn("SameSite=Lax", local_cookie)
         self.assertNotIn("; Secure", local_cookie)
 
@@ -233,6 +307,7 @@ class UploadRouteTests(unittest.TestCase):
             })
             response = app.test_client().post(
                 "/api/login",
+                json={"email": "admin@kliros.invalid"},
                 headers={"Origin": "https://frontend.example"},
             )
 
@@ -368,6 +443,7 @@ class UploadRouteTests(unittest.TestCase):
         existing_path.write_bytes(self.pdf_bytes())
         data_manager = self.app.extensions["data_manager"]
         data_manager.insert_resource({
+            "Status": "approved",
             "OriginalName": "existing-score.pdf",
             "Source": str(existing_path),
             "UserID": 1,
@@ -391,7 +467,7 @@ class UploadRouteTests(unittest.TestCase):
         self.assertEqual(len(data_manager.rows("resource")), 1)
         self.assertEqual(data_manager.rows("resource")[0]["FileHash"], hashlib.sha256(self.pdf_bytes()).hexdigest())
 
-    def test_exact_phash_duplicate_is_detected_before_ocr_or_saving(self):
+    def test_exact_phash_duplicate_is_flagged_and_still_imported(self):
         self.login_demo()
         unique_bytes = b"%PDF-1.4\nfirst version"
         second_bytes = b"%PDF-1.4\nsecond byte-distinct version"
@@ -406,13 +482,12 @@ class UploadRouteTests(unittest.TestCase):
         processor = self.app.extensions["file_processing"]
         with patch.object(processor, "_first_page_image", return_value=(object(), None)), \
              patch.object(processor, "_perceptual_hash", return_value="aabbccdd"), \
-             patch.object(processor, "process_image", return_value=fake_result) as process:
+             patch.object(processor, "process_image", return_value=fake_result):
             first = self.client.post(
                 "/library/import/check",
                 data={"file": (io.BytesIO(unique_bytes), "first.pdf")},
                 content_type="multipart/form-data",
             )
-            process.reset_mock()
             second = self.client.post(
                 "/library/import/check",
                 data={"file": (io.BytesIO(second_bytes), "second.pdf")},
@@ -421,16 +496,18 @@ class UploadRouteTests(unittest.TestCase):
 
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(second.get_json()["match_type"], "phash")
-        self.assertEqual(second.get_json()["duplicate"]["resource_id"], 1)
-        self.assertEqual(second.get_json()["debug"]["visual_hash"], "aabbccdd")
-        self.assertEqual(second.get_json()["debug"]["ocr_text"], "")
-        process.assert_not_called()
-        self.assertEqual(len(self.app.extensions["data_manager"].rows("resource")), 1)
-        self.assertEqual(len(list((self.root / "uploads").iterdir())), 1)
+        self.assertEqual(second.get_json()["status"], "created")
+        self.assertNotIn("ModerationFlags", second.get_json()["upload"])
+        rows = self.app.extensions["data_manager"].rows("resource")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1]["Status"], "approved")
+        self.assertEqual(rows[1]["ReviewerId"], 1)
+        self.assertIn({"code": "near_duplicate", "resource_ids": [1]}, rows[1]["ModerationFlags"])
+        self.assertEqual(len(list((self.root / "uploads").glob("*.pdf"))), 2)
 
-    def test_import_rejects_page_far_from_configured_sheet_music_reference(self):
-        self.login_demo()
+    def test_page_far_from_sheet_music_reference_is_flagged_for_review(self):
+        with self.client.session_transaction() as session_data:
+            session_data["user_id"] = 3
         settings = self.app.extensions["settings_manager"]
         settings.set("invalid_hamming_distance", 0)
         candidate_hash = "f" * 16
@@ -438,34 +515,52 @@ class UploadRouteTests(unittest.TestCase):
             {"name": "first.png", "visual_hash": "0" * 16},
             {"name": "second.png", "visual_hash": "1" * 16},
         ]
-        expected_distance = min(
-            FileProcessing.hamming_distance(candidate_hash, reference["visual_hash"])
+        expected_distance, expected_reference = min(
+            (FileProcessing.hamming_distance(candidate_hash, reference["visual_hash"]), reference["name"])
             for reference in references
         )
-        self.assertGreater(expected_distance, 0)
+        fake_result = {
+            "status": "success",
+            "ocr": {"status": "success", "text": "", "message": ""},
+            "visual_hash": candidate_hash,
+            "matches": [],
+            "inferred_metadata": {},
+            "errors": [],
+        }
 
         processor = self.app.extensions["file_processing"]
         with patch.object(processor, "_first_page_image", return_value=(object(), None)), \
              patch.object(processor, "_perceptual_hash", return_value=candidate_hash), \
              patch.object(processor, "reference_image_hashes", return_value=(references, None)), \
-             patch.object(processor, "process_image") as process:
+             patch.object(processor, "process_image", return_value=fake_result):
             response = self.client.post(
                 "/library/import/check",
                 data={"file": (io.BytesIO(b"%PDF-1.4\nnot sheet music"), "not-music.pdf")},
                 content_type="multipart/form-data",
             )
+            settings.set("invalid_hamming_distance", -1)
+            unchecked = self.client.post(
+                "/library/import/check",
+                data={"file": (io.BytesIO(b"%PDF-1.4\nunchecked"), "unchecked.pdf")},
+                content_type="multipart/form-data",
+            )
 
-        payload = response.get_json()
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(payload["status"], "rejected")
-        self.assertEqual(payload["reason"], "not_sheet_music")
-        self.assertEqual(payload["reference_check"]["hamming_distance"], expected_distance)
-        self.assertIn("does not appear to be sheet music", payload["error"])
-        self.assertIn(str(payload["reference_check"]["hamming_distance"]), payload["error"])
-        process.assert_not_called()
-        self.assertFalse(self.app.extensions["data_manager"].rows("resource"))
-        self.assertFalse(list((self.root / "uploads").glob("*")))
-
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(unchecked.status_code, 200)
+        rows = self.app.extensions["data_manager"].rows("resource")
+        self.assertEqual([row["Status"] for row in rows], ["unmoderated", "unmoderated"])
+        self.assertIsNone(rows[0]["ReviewerId"])
+        self.assertIn({
+            "code": "not_sheet_music",
+            "hamming_distance": expected_distance,
+            "reference_image": expected_reference,
+        }, rows[0]["ModerationFlags"])
+        self.assertIn({"code": "no_text"}, rows[0]["ModerationFlags"])
+        self.assertNotIn("not_sheet_music", [flag["code"] for flag in rows[1]["ModerationFlags"]])
+        self.assertEqual(self.client.get(f"/api/library/{rows[0]['id']}").status_code, 200)
+        with self.client.session_transaction() as session_data:
+            session_data.clear()
+        self.assertEqual(self.client.get(f"/api/library/{rows[0]['id']}").status_code, 404)
     def test_missing_and_invalid_uploads_return_json_errors(self):
         self.login_demo()
         missing = self.client.post("/library/import/check", data={})
@@ -483,6 +578,7 @@ class UploadRouteTests(unittest.TestCase):
     def test_import_page_and_metadata_patch_endpoint(self):
         self.login_demo()
         resource = self.app.extensions["data_manager"].insert_resource({
+            "Status": "approved",
             "OriginalName": "score.pdf",
             "DisplayName": "Detected title",
             "UserID": 1,
@@ -490,12 +586,14 @@ class UploadRouteTests(unittest.TestCase):
             "FileHash": "a" * 64,
         })
         candidate = self.app.extensions["data_manager"].insert_resource({
+            "Status": "approved",
             "OriginalName": "candidate.pdf",
             "DisplayName": "Reviewed title",
             "UserID": 1,
             "MetaData": {"Composer": {"value": "Test Composer"}},
         })
         unrelated = self.app.extensions["data_manager"].insert_resource({
+            "Status": "approved",
             "OriginalName": "unrelated.pdf",
             "DisplayName": "Unrelated work",
             "UserID": 1,
@@ -541,6 +639,7 @@ class UploadRouteTests(unittest.TestCase):
     def test_demo_login_favorites_collections_and_uploader_profile(self):
         data_manager = self.app.extensions["data_manager"]
         resource = data_manager.insert_resource({
+            "Status": "approved",
             "OriginalName": "score.pdf",
             "DisplayName": "Service Hymn",
             "UserID": 1,
@@ -563,7 +662,7 @@ class UploadRouteTests(unittest.TestCase):
         self.assertEqual(payload["metadata"], {})
         self.assertEqual(self.client.post(f"/library/{resource['id']}/favorite").status_code, 401)
 
-        login = self.client.post("/login")
+        login = self.client.post("/login", json={"email": "admin@kliros.invalid"})
         self.assertEqual(login.status_code, 302)
         favorite = self.client.post(f"/library/{resource['id']}/favorite")
         self.assertEqual(favorite.status_code, 200)
@@ -603,6 +702,7 @@ class UploadRouteTests(unittest.TestCase):
     def test_profile_lists_uploads_and_manages_owned_collections(self):
         data_manager = self.app.extensions["data_manager"]
         resource = data_manager.insert_resource({
+            "Status": "approved",
             "OriginalName": "score.pdf",
             "DisplayName": "Evening Hymn",
             "UserID": 1,
@@ -651,9 +751,9 @@ class UploadRouteTests(unittest.TestCase):
         other_user = database["tables"]["user"]["rows"][2]
         other_user.update({"Name": "Other user", "Email": "other@example.test"})
         data_manager._write(database)
-        resource = data_manager.insert_resource({"OriginalName": "other.pdf", "UserID": 3})
-        data_manager.insert_resource({"OriginalName": "mine.pdf", "UserID": 1})
-        data_manager.insert_resource({"OriginalName": "deleted.pdf", "UserID": 3, "Deleted": True})
+        resource = data_manager.insert_resource({"Status": "approved", "OriginalName": "other.pdf", "UserID": 3})
+        data_manager.insert_resource({"Status": "approved", "OriginalName": "mine.pdf", "UserID": 1})
+        data_manager.insert_resource({"OriginalName": "deleted.pdf", "UserID": 3, "Status": "deleted"})
         data_manager.toggle_favorite(3, resource["id"])
         collection = data_manager.create_collection(3, "Private collection")
         data_manager.add_resource_to_collection(3, collection["id"], resource["id"])
@@ -684,7 +784,7 @@ class UploadRouteTests(unittest.TestCase):
 
     def test_profile_by_id_returns_private_data_to_its_owner(self):
         data_manager = self.app.extensions["data_manager"]
-        resource = data_manager.insert_resource({"OriginalName": "mine.pdf", "UserID": 1})
+        resource = data_manager.insert_resource({"Status": "approved", "OriginalName": "mine.pdf", "UserID": 1})
         data_manager.toggle_favorite(1, resource["id"])
         collection = data_manager.create_collection(1, "Saved")
         data_manager.add_resource_to_collection(1, collection["id"], resource["id"])
@@ -722,9 +822,10 @@ class UploadRouteTests(unittest.TestCase):
         other_user.update({"Name": "Other user", "Email": "other@example.test", "ProfileID": "other"})
         database_path.write_text(json.dumps(database), encoding="utf-8")
         resource = data_manager.insert_resource({
+            "Status": "approved",
             "OriginalName": "favorite.pdf", "DisplayName": "Favorite Hymn", "UserID": 1,
         })
-        other_resource = data_manager.insert_resource({"OriginalName": "other.pdf", "UserID": 3})
+        other_resource = data_manager.insert_resource({"Status": "approved", "OriginalName": "other.pdf", "UserID": 3})
         data_manager.toggle_favorite(1, resource["id"])
         data_manager.toggle_favorite(3, resource["id"])
         data_manager.toggle_favorite(3, other_resource["id"])
@@ -753,6 +854,7 @@ class UploadRouteTests(unittest.TestCase):
     def test_search_page_shows_all_works_and_metadata_filter_data(self):
         data_manager = self.app.extensions["data_manager"]
         data_manager.insert_resource({
+            "Status": "approved",
             "OriginalName": "vespers.pdf",
             "DisplayName": "Evening Hymn",
             "UserID": 1,
@@ -797,6 +899,7 @@ class UploadRouteTests(unittest.TestCase):
 
         for number in range(25):
             data_manager.insert_resource({
+                "Status": "approved",
                 "OriginalName": f"other-{number}.pdf",
                 "DisplayName": f"Other Hymn {number:02d}",
                 "UserID": 1,
@@ -837,6 +940,7 @@ class UploadRouteTests(unittest.TestCase):
         for index, (metadata, expected) in enumerate(cases):
             with self.subTest(metadata=metadata):
                 resource = data_manager.insert_resource({
+                    "Status": "approved",
                     "OriginalName": f"metadata-view-{index}.pdf",
                     "UserID": 1,
                     "MetaData": metadata,
@@ -860,6 +964,7 @@ class UploadRouteTests(unittest.TestCase):
     def test_resource_lists_include_display_metadata_and_omit_raw_metadata(self):
         data_manager = self.app.extensions["data_manager"]
         resource = data_manager.insert_resource({
+            "Status": "approved",
             "OriginalName": "score.pdf",
             "UserID": 1,
             "MetaData": {"Composer": {"value": "Composer", "source": "user", "reviewed": True}},
@@ -892,10 +997,10 @@ class UploadRouteTests(unittest.TestCase):
         manager = self.app.extensions["data_manager"]
         self.assertEqual(self.client.get("/api/latest/10").get_json(), {"recent_works": []})
         resources = [
-            manager.insert_resource({"OriginalName": f"score-{number}.pdf", "UserID": 1})
+            manager.insert_resource({"Status": "approved", "OriginalName": f"score-{number}.pdf", "UserID": 1})
             for number in range(12)
         ]
-        manager.insert_resource({"OriginalName": "deleted.pdf", "UserID": 1, "Deleted": True})
+        manager.insert_resource({"OriginalName": "deleted.pdf", "UserID": 1, "Status": "deleted"})
         expected = [resource["id"] for resource in reversed(resources)]
         for path, count in (("/api/latest", 3), ("/api/latest/3", 3), ("/api/latest/1", 1), ("/api/latest/0", 0),
                             ("/api/latest/10", 10), ("/api/latest/20", 10)):
@@ -920,6 +1025,7 @@ class UploadRouteTests(unittest.TestCase):
         for metadata, filename in cases:
             with self.subTest(metadata=metadata):
                 resource = data_manager.insert_resource({
+                    "Status": "approved",
                     "OriginalName": "score.pdf",
                     "DisplayName": "Work",
                     "UserID": 1,
@@ -940,6 +1046,7 @@ class UploadRouteTests(unittest.TestCase):
             if definition["Name"] == "Service"
         )
         data_manager.insert_resource({
+            "Status": "approved",
             "OriginalName": "visible.pdf",
             "UserID": 1,
             "MetaData": {
@@ -949,6 +1056,7 @@ class UploadRouteTests(unittest.TestCase):
             },
         })
         data_manager.insert_resource({
+            "Status": "approved",
             "OriginalName": "duplicate.pdf",
             "UserID": 1,
             "MetaData": {"Service": "CHOIR REHEARSAL"},
@@ -956,7 +1064,7 @@ class UploadRouteTests(unittest.TestCase):
         data_manager.insert_resource({
             "OriginalName": "hidden.pdf",
             "UserID": 1,
-            "Deleted": True,
+            "Status": "deleted",
             "MetaData": {"Service": "Hidden-only service", "Language": "Hidden-only language"},
         })
 
@@ -993,7 +1101,7 @@ class UploadRouteTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/profile").status_code, 401)
         self.assertEqual(self.client.get("/api/library/987").status_code, 404)
 
-        self.assertEqual(self.client.post("/api/login").status_code, 200)
+        self.assertEqual(self.client.post("/api/login", json={"email": "admin@kliros.invalid"}).status_code, 200)
         self.assertEqual(self.client.get("/api/profile").status_code, 200)
         self.assertEqual(self.client.post("/api/logout").status_code, 200)
         self.assertFalse(self.client.get("/api/session").get_json()["logged_in"])
@@ -1032,6 +1140,7 @@ class UploadRouteTests(unittest.TestCase):
                 source.with_name(f"{source.stem}_600px.png")
             )
             resources.append(data_manager.insert_resource({
+                "Status": "approved",
                 "OriginalName": f"score-{number}.pdf",
                 "DisplayName": f"Work {number}",
                 "Source": str(source),
@@ -1100,34 +1209,37 @@ class UploadRouteTests(unittest.TestCase):
             row for row in self.app.extensions["data_manager"].rows("resource")
             if row["id"] == resource_id
         )
-        self.assertTrue(deleted_row["Deleted"])
+        self.assertEqual(deleted_row["Status"], "deleted")
         self.assertIsNone(self.app.extensions["data_manager"].delete_resource(resource_id, 1))
 
     def test_deleted_resources_are_omitted_from_reads_but_keep_relationships(self):
-        self.login_demo()
+        with self.client.session_transaction() as session_data:
+            session_data["user_id"] = 3
         data_manager = self.app.extensions["data_manager"]
         upload_folder = self.root / "uploads"
         upload_folder.mkdir(exist_ok=True)
         source = upload_folder / "hidden-score.pdf"
         source.write_bytes(self.pdf_bytes())
         hidden = data_manager.insert_resource({
+            "Status": "approved",
             "OriginalName": source.name,
             "DisplayName": "Hidden score title",
             "Source": str(source),
-            "UserID": 1,
+            "UserID": 3,
             "FileHash": "hidden-file-hash",
             "MetaData": {"Language": {"value": "Hidden-only language"}},
         })
         visible = data_manager.insert_resource({
+            "Status": "approved",
             "OriginalName": "visible-score.pdf",
             "DisplayName": "Visible score title",
-            "UserID": 1,
+            "UserID": 3,
             "MetaData": {"Language": {"value": "English"}},
         })
-        data_manager.toggle_favorite(1, hidden["id"])
-        collection = data_manager.create_collection(1, "Saved")
-        data_manager.add_resource_to_collection(1, collection["id"], hidden["id"])
-        data_manager.add_resource_to_collection(1, collection["id"], visible["id"])
+        data_manager.toggle_favorite(3, hidden["id"])
+        collection = data_manager.create_collection(3, "Saved")
+        data_manager.add_resource_to_collection(3, collection["id"], hidden["id"])
+        data_manager.add_resource_to_collection(3, collection["id"], visible["id"])
 
         deleted = self.client.delete(f"/api/library/{hidden['id']}")
 
@@ -1138,7 +1250,7 @@ class UploadRouteTests(unittest.TestCase):
         self.assertEqual(data_manager.find_resource_by_file_hash("hidden-file-hash"), None)
         self.assertEqual(
             [(row["ResourceID"], row["UserID"]) for row in data_manager.rows("favorites")],
-            [(hidden["id"], 1)],
+            [(hidden["id"], 3)],
         )
         self.assertEqual(
             [row["ResourceID"] for row in data_manager.rows("collection_member")],
@@ -1181,6 +1293,9 @@ class UploadRouteTests(unittest.TestCase):
             json={"collection_id": collection["id"]},
         ).status_code, 404)
         self.assertEqual(self.client.delete(f"/api/library/{hidden['id']}").status_code, 404)
+        with self.client.session_transaction() as session_data:
+            session_data["user_id"] = 1
+        self.assertEqual(self.client.get(f"/api/library/{hidden['id']}").status_code, 200)
 
     def test_import_delete_and_metadata_updates_require_demo_login(self):
         upload_folder = self.root / "uploads"
@@ -1188,6 +1303,7 @@ class UploadRouteTests(unittest.TestCase):
         source = upload_folder / "protected-score.pdf"
         source.write_bytes(self.pdf_bytes())
         resource = self.app.extensions["data_manager"].insert_resource({
+            "Status": "approved",
             "OriginalName": source.name,
             "DisplayName": "Protected score",
             "Source": str(source),
@@ -1234,21 +1350,152 @@ class UploadRouteTests(unittest.TestCase):
 
     def test_resource_delete_permissions_are_role_aware(self):
         data_manager = self.app.extensions["data_manager"]
-        owner_resource = data_manager.insert_resource({"OriginalName": "owner.pdf", "UserID": 3})
-        admin_resource = data_manager.insert_resource({"OriginalName": "admin.pdf", "UserID": 1})
+        owner_resource = data_manager.insert_resource({"Status": "approved", "OriginalName": "owner.pdf", "UserID": 3})
+        admin_resource = data_manager.insert_resource({"Status": "approved", "OriginalName": "admin.pdf", "UserID": 1})
 
         self.assertEqual(self.client.delete(f"/api/library/{owner_resource['id']}").status_code, 401)
 
         with self.client.session_transaction() as session_data:
             session_data["user_id"] = 3
         self.assertEqual(self.client.delete(f"/api/library/{admin_resource['id']}").status_code, 403)
-        self.assertFalse(data_manager.rows("resource")[1]["Deleted"])
+        self.assertEqual(data_manager.rows("resource")[1]["Status"], "approved")
         self.assertEqual(self.client.delete(f"/api/library/{owner_resource['id']}").status_code, 200)
 
         with self.client.session_transaction() as session_data:
             session_data["user_id"] = 2
         self.assertEqual(self.client.delete(f"/api/library/{admin_resource['id']}").status_code, 200)
 
+
+    def sign_in_as(self, user_id):
+        with self.client.session_transaction() as session_data:
+            session_data["user_id"] = user_id
+
+    def test_login_looks_up_users_by_email(self):
+        for path in ("/login", "/api/login"):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.post(path, json={}).status_code, 400)
+                self.assertEqual(self.client.post(path, json={"email": "not-an-email"}).status_code, 400)
+                self.assertEqual(self.client.post(path, json={"email": "nobody@kliros.invalid"}).status_code, 401)
+        self.assertEqual(self.client.post("/api/login", data="email=user@kliros.invalid").status_code, 400)
+        response = self.client.post("/api/login", json={"email": "  MOD@Kliros.Invalid "})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["user"]["UserID"], 2)
+        form = self.client.post("/login", data={"email": "user@kliros.invalid"})
+        self.assertEqual(form.status_code, 302)
+        self.assertEqual(self.client.get("/api/session").get_json()["user"]["UserID"], 3)
+
+    def test_moderation_routes_require_a_moderator_and_change_status(self):
+        manager = self.app.extensions["data_manager"]
+        pending = manager.insert_resource({"OriginalName": "pending.pdf", "DisplayName": "Pending", "UserID": 3})
+        rejected = manager.insert_resource({"OriginalName": "bad.pdf", "DisplayName": "Bad", "UserID": 3})
+        approve_url = f"/api/moderation/resources/{pending['id']}/approve"
+        for user_id, status in ((None, 401), (3, 403)):
+            self.sign_in_as(user_id)
+            self.assertEqual(self.client.get("/api/moderation/queue").status_code, status)
+            self.assertEqual(self.client.get("/api/moderation/rejection-reasons").status_code, status)
+            self.assertEqual(self.client.post(approve_url, json={}).status_code, status)
+        self.assertEqual(self.client.get(f"/api/library/{pending['id']}").status_code, 200)
+
+        self.sign_in_as(2)
+        queue = self.client.get("/api/moderation/queue").get_json()["items"]
+        self.assertEqual([item["resource"]["id"] for item in queue], [pending["id"], rejected["id"]])
+        self.assertEqual(queue[0]["uploader"], {"UserID": 3, "Name": manager.get_user(3)["Name"]})
+        reason_codes = [row["Code"] for row in self.client.get("/api/moderation/rejection-reasons").get_json()["reasons"]]
+        self.assertIn("not_sheet_music", reason_codes)
+        self.assertEqual(self.client.post(approve_url, json={"DisplayName": " "}).status_code, 400)
+        self.assertEqual(self.client.post(approve_url, json={"metadata": {"Unknown": "x"}}).status_code, 400)
+        approved = self.client.post(approve_url, json={"DisplayName": "Fixed title", "metadata": {"Language": "English"}})
+        self.assertEqual(approved.status_code, 200)
+        self.assertEqual(approved.get_json()["resource"]["Status"], "approved")
+        self.assertEqual(approved.get_json()["resource"]["DisplayName"], "Fixed title")
+        self.assertEqual(self.client.post(approve_url, json={}).status_code, 409)
+        reject_url = f"/api/moderation/resources/{rejected['id']}/reject"
+        self.assertEqual(self.client.post(reject_url, json={"reason": "unknown"}).status_code, 400)
+        response = self.client.post(reject_url, json={"reason": "poor_quality", "notes": "Blurry scan"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["resource"]["Status"], "rejected")
+        self.assertEqual(self.client.post("/api/moderation/resources/999/approve", json={}).status_code, 404)
+        self.assertEqual(self.client.get("/api/moderation/queue").get_json(), {"items": []})
+
+        self.sign_in_as(3)
+        self.assertEqual(self.client.get(f"/api/library/{rejected['id']}").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/library/{rejected['id']}/thumbnail").status_code, 404)
+        uploads = {row["id"]: row for row in self.client.get("/api/profile").get_json()["uploads"]}
+        self.assertIsNone(uploads[pending["id"]]["status_message"])
+        self.assertEqual(uploads[rejected["id"]]["status_message"], "Rejected: Unreadable or poor quality. Blurry scan")
+        self.sign_in_as(None)
+        public_uploads = self.client.get("/api/profile/3").get_json()["uploads"]
+        self.assertEqual([row["id"] for row in public_uploads], [pending["id"]])
+
+    def test_replaced_scores_redirect_and_owners_see_why(self):
+        manager = self.app.extensions["data_manager"]
+        old = manager.insert_resource({"Status": "approved", "OriginalName": "old.pdf", "UserID": 3})
+        new = manager.insert_resource({"OriginalName": "new.pdf", "UserID": 3})
+        manager.toggle_favorite(3, old["id"])
+        self.sign_in_as(2)
+        url = f"/api/moderation/resources/{old['id']}/replace"
+        self.assertEqual(self.client.post(url, json={"replacement_id": "2"}).status_code, 400)
+        self.assertEqual(self.client.post(url, json={"replacement_id": old["id"]}).status_code, 400)
+        response = self.client.post(url, json={"replacement_id": new["id"]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["resource"]["id"], new["id"])
+        self.assertEqual(response.get_json()["resource"]["Status"], "approved")
+        self.assertEqual(manager.rows("resource")[0]["Status"], "replaced")
+        self.assertEqual(self.client.post(url, json={"replacement_id": new["id"]}).status_code, 409)
+
+        self.sign_in_as(None)
+        detail = self.client.get(f"/library/{old['id']}")
+        self.assertEqual(detail.status_code, 301)
+        self.assertEqual(detail.headers["Location"], f"/library/{new['id']}")
+        api_detail = self.client.get(f"/api/library/{old['id']}")
+        self.assertEqual(api_detail.status_code, 301)
+        self.assertEqual(api_detail.headers["Location"], f"/api/library/{new['id']}")
+        self.assertEqual(self.client.get(f"/api/library/{new['id']}").status_code, 200)
+        self.sign_in_as(3)
+        profile = self.client.get("/api/profile").get_json()
+        uploads = {row["id"]: row for row in profile["uploads"]}
+        self.assertEqual(uploads[old["id"]]["status_message"], f"Replaced by score #{new['id']}.")
+        self.assertEqual([row["id"] for row in profile["favorites"]], [new["id"]])
+
+    def test_works_api_reads_publicly_and_writes_for_moderators(self):
+        manager = self.app.extensions["data_manager"]
+        resource = manager.insert_resource({"Status": "approved", "OriginalName": "cherubic.pdf", "UserID": 3})
+        self.assertEqual(self.client.post("/api/works", json={"name": "Cherubic Hymn"}).status_code, 401)
+        self.sign_in_as(3)
+        self.assertEqual(self.client.post("/api/works", json={"name": "Cherubic Hymn"}).status_code, 403)
+
+        self.sign_in_as(2)
+        self.assertEqual(self.client.post("/api/works", json={"name": " "}).status_code, 400)
+        created = self.client.post("/api/works", json={
+            "name": "Cherubic Hymn",
+            "description": "Liturgy of St John Chrysostom",
+            "aliases": [{"name": "Херувимская", "language": "Church Slavonic"}],
+        })
+        self.assertEqual(created.status_code, 201)
+        work = created.get_json()["work"]
+        self.assertEqual([alias["Name"] for alias in work["aliases"]], ["Херувимская"])
+        alias = self.client.post(f"/api/works/{work['id']}/aliases", json={"name": "Hymn of the Cherubim", "language": "English"})
+        self.assertEqual(alias.status_code, 201)
+        self.assertEqual(self.client.post(f"/api/works/{work['id']}/aliases", json={"name": "hymn of the cherubim"}).status_code, 409)
+        renamed = self.client.patch(f"/api/works/{work['id']}", json={"description": "Great Entrance"})
+        self.assertEqual(renamed.get_json()["work"]["Description"], "Great Entrance")
+        linked = self.client.put(f"/api/moderation/resources/{resource['id']}/work", json={"work_id": work["id"]})
+        self.assertEqual(linked.status_code, 200)
+        self.assertEqual(linked.get_json()["resource"]["WorkID"], work["id"])
+        other = self.client.post("/api/works", json={"name": "Cherubikon"}).get_json()["work"]
+        self.assertEqual(self.client.post(f"/api/works/{other['id']}/merge", json={"into_id": "1"}).status_code, 400)
+        merged = self.client.post(f"/api/works/{other['id']}/merge", json={"into_id": work["id"]})
+        self.assertEqual(merged.status_code, 200)
+        self.assertIn("Cherubikon", [row["Name"] for row in merged.get_json()["work"]["aliases"]])
+        alias_id = alias.get_json()["alias"]["id"]
+        self.assertEqual(self.client.delete(f"/api/works/{work['id']}/aliases/{alias_id}").status_code, 200)
+        self.assertEqual(self.client.delete(f"/api/works/{work['id']}/aliases/{alias_id}").status_code, 404)
+
+        self.sign_in_as(None)
+        self.assertEqual([row["id"] for row in self.client.get("/api/works", query_string={"q": "херувимская"}).get_json()["works"]], [work["id"]])
+        self.assertEqual(self.client.get(f"/api/works/{other['id']}").status_code, 404)
+        detail = self.client.get(f"/api/works/{work['id']}").get_json()
+        self.assertEqual([row["id"] for row in detail["resources"]], [resource["id"]])
 
 class FileProcessingTests(unittest.TestCase):
     def test_tesseract_uses_standard_windows_install_when_env_is_unset(self):

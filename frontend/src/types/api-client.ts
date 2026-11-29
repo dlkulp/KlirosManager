@@ -16,18 +16,25 @@ export type SessionResponseDto =
 export type LoginResponseDto = Extract<SessionResponseDto, { logged_in: true }>;
 export type LogoutResponseDto = Extract<SessionResponseDto, { logged_in: false }>;
 
+export type LoginRequestDto = { email: string };
+
+export type ResourceStatusDto = "unmoderated" | "approved" | "rejected" | "replaced" | "deleted";
 export interface ResourceDto {
   id: number;
   DisplayName: string | null;
   OriginalName: string;
-  GroupID: number | null;
+  ParentID: number | null;
   Source: string | null;
   UserID: number;
-  Reviewed: boolean | null;
+  /** Local date and time the score was uploaded, `YYYY-MM-DD HH:MM:SS`. */
+  UploadDate: string;
+  Status: ResourceStatusDto;
   ReviewerId: number | null;
   ReviewedAt: string | null;
-  Public: boolean | null;
-  Deleted: boolean | null;
+  ReplacedBy: number | null;
+  WorkID: number | null;
+  RejectionReasonCode: string | null;
+  RejectionNotes: string | null;
   VisualHash: string | null;
   FileHash: string | null;
   DownloadCount?: number | null;
@@ -79,8 +86,13 @@ export interface PublicProfileResponseDto {
   initials: string;
   uploads: ResourceWithMetadataDto[];
 }
+export interface OwnerUploadDto extends ResourceWithMetadataDto {
+  /** Explains an unmoderated, rejected or replaced upload; null otherwise. */
+  status_message: string | null;
+}
 export interface ProfileResponseDto extends PublicProfileResponseDto {
   user: UserDto;
+  uploads: OwnerUploadDto[];
   favorites: ResourceWithMetadataDto[];
   collections: ProfileCollectionDto[];
 }
@@ -185,13 +197,19 @@ export interface FlagReportDto {
   ResolutionUserID: number | null;
   ResolutionNotes: string;
 }
+export interface FlagReportPersonDto { UserID: number; Name: string }
 export interface FlagReportReviewDto extends FlagReportDto {
   resource: ResourceWithMetadataDto;
   reason: FlagReportReasonDto;
+  reporter: FlagReportPersonDto | null;
+  resolver: FlagReportPersonDto | null;
 }
-export interface PendingFlagReportsResponseDto { flag_reports: FlagReportReviewDto[] }
+export type FlagReportStatusDto = "pending" | "resolved";
+export interface FlagReportsResponseDto { flag_reports: FlagReportReviewDto[] }
+export interface SaveFlagReportNotesRequestDto { resolution_notes: string }
+/** Omit resolution_notes to keep notes saved with saveFlagReportNotes. */
 export interface ResolveFlagReportRequestDto { is_sustained: boolean; resolution_notes?: string }
-export interface ResolveFlagReportResponseDto { flag_report: FlagReportDto }
+export interface FlagReportResponseDto { flag_report: FlagReportDto }
 
 export interface ImportCheckRequestDto { file: Blob; filename: string }
 export interface ImportDebugDto {
@@ -214,8 +232,10 @@ export interface ImportCreatedResponseDto {
 }
 export interface ImportDuplicateResponseDto {
   status: "duplicate";
-  match_type: "sha256" | "phash";
-  duplicate: {
+  match_type: "sha256";
+  message: string;
+  /** Present only when the uploader can open the existing score. */
+  duplicate?: {
     resource_id: number;
     title: string;
     original_name: string;
@@ -223,14 +243,53 @@ export interface ImportDuplicateResponseDto {
   };
   debug: ImportDebugDto;
 }
-export interface ImportRejectedResponseDto {
-  status: "rejected";
-  reason: "not_sheet_music";
-  error: string;
-  debug: ImportDebugDto;
-  reference_check: { hamming_distance: number; reference_image: string; threshold: number };
+export type ImportCheckResponseDto = ImportCreatedResponseDto | ImportDuplicateResponseDto;
+
+export type ModerationFlagDto =
+  | { code: "not_sheet_music"; hamming_distance: number; reference_image: string }
+  | { code: "near_duplicate"; resource_ids: number[] }
+  | { code: "no_text" }
+  | { code: "title_match"; resource_ids: number[]; work_ids: number[] };
+export type ModerationFlagFilter = ModerationFlagDto["code"] | "none";
+export interface WorkAliasDto { id: number; Name: string; Language: string | null }
+export interface WorkDto {
+  id: number;
+  Name: string;
+  Description: string;
+  CreatedAt: string;
+  metadata: MetadataDto;
+  aliases: WorkAliasDto[];
 }
-export type ImportCheckResponseDto = ImportCreatedResponseDto | ImportDuplicateResponseDto | ImportRejectedResponseDto;
+export interface ModerationQueueItemDto {
+  resource: ResourceWithMetadataDto;
+  flags: ModerationFlagDto[];
+  uploader: { UserID: number; Name: string };
+  related_resources: ResourceWithMetadataDto[];
+  related_works: WorkDto[];
+  work: WorkDto | null;
+}
+export interface ModerationQueueResponseDto { items: ModerationQueueItemDto[] }
+export interface RejectionReasonDto { Code: string; DisplayMessage: string }
+export interface RejectionReasonsResponseDto { reasons: RejectionReasonDto[] }
+export interface ApproveResourceRequestDto { DisplayName?: string; metadata?: Record<string, JsonValue> }
+export interface RejectResourceRequestDto { reason: string; notes?: string }
+export interface ReplaceResourceRequestDto { replacement_id: number }
+export interface LinkResourceWorkRequestDto { work_id: number | null }
+export interface ModeratedResourceResponseDto { resource: ResourceWithMetadataDto }
+export interface WorksResponseDto { works: WorkDto[] }
+export interface WorkDetailResponseDto { work: WorkDto; resources: ResourceWithMetadataDto[] }
+export interface WorkResponseDto { work: WorkDto }
+export interface CreateWorkRequestDto {
+  name: string;
+  description?: string;
+  metadata?: Record<string, JsonValue>;
+  aliases?: { name: string; language?: string | null }[];
+}
+export interface UpdateWorkRequestDto { name?: string; description?: string; metadata?: Record<string, JsonValue> }
+export interface AddWorkAliasRequestDto { name: string; language?: string | null }
+export interface WorkAliasResponseDto { alias: WorkAliasDto }
+export interface DeleteWorkAliasResponseDto { deleted: true; alias_id: number }
+export interface MergeWorkRequestDto { into_id: number }
 export interface ApiErrorResponseDto { error: string; status?: "error" }
 export interface BinaryResponseDto {
   body: Blob;
@@ -284,15 +343,15 @@ export class KlirosApi {
     catch { throw new ApiError("Expected a JSON response.", response.status, text); }
   }
 
-  private jsonBody(body: unknown, method: "POST" | "PATCH", options: ApiRequestOptions): RequestInit {
-    return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: options.signal };
+  private jsonBody(body: unknown, method: "POST" | "PUT" | "PATCH", options: ApiRequestOptions): RequestInit {
+    return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: options.signal || null };
   }
 
   getSession(options: ApiRequestOptions = {}): Promise<SessionResponseDto> {
     return this.json("/api/session", options);
   }
-  login(options: ApiRequestOptions = {}): Promise<LoginResponseDto> {
-    return this.json("/api/login", { method: "POST", ...options });
+  login(request: LoginRequestDto, options: ApiRequestOptions = {}): Promise<LoginResponseDto> {
+    return this.json("/api/login", this.jsonBody(request, "POST", options));
   }
   logout(options: ApiRequestOptions = {}): Promise<LogoutResponseDto> {
     return this.json("/api/logout", { method: "POST", ...options });
@@ -339,11 +398,56 @@ export class KlirosApi {
   reportResource(resourceId: number, request: CreateFlagReportRequestDto, options: ApiRequestOptions = {}): Promise<CreateFlagReportResponseDto> {
     return this.json(`/api/library/${resourceId}/flags`, this.jsonBody(request, "POST", options));
   }
-  getPendingFlagReports(options: ApiRequestOptions = {}): Promise<PendingFlagReportsResponseDto> {
-    return this.json("/api/admin/flag-reports", options);
+  getFlagReports(status: FlagReportStatusDto = "pending", options: ApiRequestOptions = {}): Promise<FlagReportsResponseDto> {
+    return this.json(`/api/admin/flag-reports?status=${status}`, options);
   }
-  resolveFlagReport(reportId: number, request: ResolveFlagReportRequestDto, options: ApiRequestOptions = {}): Promise<ResolveFlagReportResponseDto> {
+  saveFlagReportNotes(reportId: number, request: SaveFlagReportNotesRequestDto, options: ApiRequestOptions = {}): Promise<FlagReportResponseDto> {
+    return this.json(`/api/admin/flag-reports/${reportId}/notes`, this.jsonBody(request, "PATCH", options));
+  }
+  resolveFlagReport(reportId: number, request: ResolveFlagReportRequestDto, options: ApiRequestOptions = {}): Promise<FlagReportResponseDto> {
     return this.json(`/api/admin/flag-reports/${reportId}/resolve`, this.jsonBody(request, "PATCH", options));
+  }
+  getModerationQueue(flag?: ModerationFlagFilter, options: ApiRequestOptions = {}): Promise<ModerationQueueResponseDto> {
+    const suffix = flag === undefined ? "" : `?flag=${encodeURIComponent(flag)}`;
+    return this.json(`/api/moderation/queue${suffix}`, options);
+  }
+  getRejectionReasons(options: ApiRequestOptions = {}): Promise<RejectionReasonsResponseDto> {
+    return this.json("/api/moderation/rejection-reasons", options);
+  }
+  approveResource(resourceId: number, request: ApproveResourceRequestDto = {}, options: ApiRequestOptions = {}): Promise<ModeratedResourceResponseDto> {
+    return this.json(`/api/moderation/resources/${resourceId}/approve`, this.jsonBody(request, "POST", options));
+  }
+  rejectResource(resourceId: number, request: RejectResourceRequestDto, options: ApiRequestOptions = {}): Promise<ModeratedResourceResponseDto> {
+    return this.json(`/api/moderation/resources/${resourceId}/reject`, this.jsonBody(request, "POST", options));
+  }
+  /** Marks resourceId as replaced and returns the approved replacement. */
+  replaceResource(resourceId: number, request: ReplaceResourceRequestDto, options: ApiRequestOptions = {}): Promise<ModeratedResourceResponseDto> {
+    return this.json(`/api/moderation/resources/${resourceId}/replace`, this.jsonBody(request, "POST", options));
+  }
+  linkResourceWork(resourceId: number, request: LinkResourceWorkRequestDto, options: ApiRequestOptions = {}): Promise<ModeratedResourceResponseDto> {
+    return this.json(`/api/moderation/resources/${resourceId}/work`, this.jsonBody(request, "PUT", options));
+  }
+  listWorks(q?: string, options: ApiRequestOptions = {}): Promise<WorksResponseDto> {
+    const suffix = q === undefined ? "" : `?q=${encodeURIComponent(q)}`;
+    return this.json(`/api/works${suffix}`, options);
+  }
+  getWork(workId: number, options: ApiRequestOptions = {}): Promise<WorkDetailResponseDto> {
+    return this.json(`/api/works/${workId}`, options);
+  }
+  createWork(request: CreateWorkRequestDto, options: ApiRequestOptions = {}): Promise<WorkResponseDto> {
+    return this.json("/api/works", this.jsonBody(request, "POST", options));
+  }
+  updateWork(workId: number, request: UpdateWorkRequestDto, options: ApiRequestOptions = {}): Promise<WorkResponseDto> {
+    return this.json(`/api/works/${workId}`, this.jsonBody(request, "PATCH", options));
+  }
+  addWorkAlias(workId: number, request: AddWorkAliasRequestDto, options: ApiRequestOptions = {}): Promise<WorkAliasResponseDto> {
+    return this.json(`/api/works/${workId}/aliases`, this.jsonBody(request, "POST", options));
+  }
+  removeWorkAlias(workId: number, aliasId: number, options: ApiRequestOptions = {}): Promise<DeleteWorkAliasResponseDto> {
+    return this.json(`/api/works/${workId}/aliases/${aliasId}`, { method: "DELETE", ...options });
+  }
+  mergeWork(workId: number, request: MergeWorkRequestDto, options: ApiRequestOptions = {}): Promise<WorkResponseDto> {
+    return this.json(`/api/works/${workId}/merge`, this.jsonBody(request, "POST", options));
   }
   getResource(resourceId: number, options: ApiRequestOptions = {}): Promise<ResourceDetailResponseDto> {
     return this.json(`/api/library/${resourceId}`, options);
@@ -372,24 +476,10 @@ export class KlirosApi {
   removeCollectionItem(collectionId: number, resourceId: number, options: ApiRequestOptions = {}): Promise<RemoveCollectionItemResponseDto> {
     return this.json(`/api/profile/collections/${collectionId}/items/${resourceId}`, { method: "DELETE", ...options });
   }
-  async checkImport(request: ImportCheckRequestDto, options: ApiRequestOptions = {}): Promise<ImportCheckResponseDto> {
+  checkImport(request: ImportCheckRequestDto, options: ApiRequestOptions = {}): Promise<ImportCheckResponseDto> {
     const form = new FormData();
     form.append("file", request.file, request.filename);
-    const response = await this.request("/api/library/import/check", { method: "POST", body: form, ...options });
-    if (response.status === 422) {
-      const text = await response.text();
-      let body: unknown;
-      try { body = JSON.parse(text); }
-      catch { throw new ApiError("Unexpected import rejection response.", response.status, text); }
-      if (typeof body === "object" && body !== null && "status" in body && body.status === "rejected") {
-        return body as ImportRejectedResponseDto;
-      }
-      throw new ApiError("Unexpected import rejection response.", response.status, body);
-    }
-    if (!response.ok) throw await this.error(response);
-    const text = await response.text();
-    try { return JSON.parse(text) as ImportCreatedResponseDto | ImportDuplicateResponseDto; }
-    catch { throw new ApiError("Expected a JSON response.", response.status, text); }
+    return this.json("/api/library/import/check", { method: "POST", body: form, ...options });
   }
   private async binary(path: string, options: ApiRequestOptions): Promise<BinaryResponseDto> {
     const response = await this.request(path, options);

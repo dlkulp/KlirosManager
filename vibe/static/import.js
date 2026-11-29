@@ -61,13 +61,6 @@ importForm.addEventListener("submit", async (event) => {
   try {
     const response = await fetch(importForm.action, { method: "POST", body: new FormData(importForm) });
     const payload = await response.json();
-    if (payload.status === "rejected" && payload.reason === "not_sheet_music") {
-      showDebug(payload.debug);
-      importError.textContent = payload.error || "This page does not appear to be sheet music.";
-      importError.hidden = false;
-      importStatus.hidden = true;
-      return;
-    }
     if (!response.ok) throw new Error(payload.error || "The score could not be checked.");
     showDebug(payload.debug);
     if (payload.status === "duplicate") {
@@ -120,12 +113,11 @@ metadataForm.addEventListener("submit", async (event) => {
 function showDuplicate(payload) {
   uploadStep.querySelector("form").hidden = true;
   duplicateResult.hidden = false;
-  document.querySelector("#duplicate-title").textContent = payload.duplicate.title;
-  document.querySelector("#duplicate-reason").textContent = payload.match_type === "sha256"
-    ? "This exact file is already in your library. No copy was stored."
-    : "The first page has the same perceptual hash as an existing work. No copy was stored.";
+  document.querySelector("#duplicate-title").textContent = payload.duplicate?.title || "Already uploaded";
+  document.querySelector("#duplicate-reason").textContent = `${payload.message} No copy was stored.`;
   const link = document.querySelector("#duplicate-link");
-  link.href = payload.duplicate.detail_url;
+  link.hidden = !payload.duplicate;
+  if (payload.duplicate) link.href = payload.duplicate.detail_url;
 }
 
 function showReview(payload) {

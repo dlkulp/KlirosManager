@@ -75,15 +75,22 @@ const $q = useQuasar();
 const api = new KlirosApi();
 const authResp = ref<LoginResponseDto | LogoutResponseDto>();
 
-async function login() {
-  try {
-    authResp.value = await api.login();
-    store.user = await api.getProfile();
-    store.isLoggedIn = true;
-  }
-  catch (error) {
-    console.log(error);
-  }
+function login() {
+  $q.dialog({
+    title: "Log in",
+    message: "Email address",
+    prompt: { model: "", type: "email" },
+    cancel: true,
+  }).onOk(async (email: string) => {
+    try {
+      authResp.value = await api.login({ email: email.trim() });
+      store.user = await api.getProfile();
+      store.isLoggedIn = true;
+    }
+    catch (error) {
+      $q.notify({ type: "negative", message: error instanceof Error ? error.message : "Login failed." });
+    }
+  });
 }
 
 async function logout() {

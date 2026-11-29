@@ -23,27 +23,84 @@ CREATE TABLE `kliros_manager`.`federated_credential` (
 	CONSTRAINT `Federated_Credential_IBFK_1` FOREIGN KEY (`UserID`) REFERENCES `user` (`UserID`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1;
 
+CREATE TABLE `kliros_manager`.`rejection_reasons` (
+	`Code` varchar(64) NOT NULL,
+	`DisplayMessage` varchar(255) NOT NULL,
+	PRIMARY KEY (`Code`)
+) ENGINE=InnoDB DEFAULT CHARSET=latin1;
+
+INSERT INTO `kliros_manager`.`rejection_reasons` (`Code`, `DisplayMessage`) VALUES
+	('not_sheet_music', 'Not sheet music'),
+	('duplicate', 'Duplicate of an existing score'),
+	('copyright', 'Copyrighted, or not allowed to be shared'),
+	('poor_quality', 'Unreadable or poor quality'),
+	('inappropriate', 'Inappropriate'),
+	('other', 'Other');
+
+CREATE TABLE `kliros_manager`.`work` (
+	`id` int NOT NULL AUTO_INCREMENT,
+	`Name` varchar(255) NOT NULL COMMENT 'Canonical title of the piece of music',
+	`Description` varchar(2000) NOT NULL DEFAULT '',
+	`MetaData` json COMMENT 'Facts shared by every score of this work',
+	`CreatedAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE `kliros_manager`.`work_alias` (
+	`id` int NOT NULL AUTO_INCREMENT,
+	`WorkID` int NOT NULL,
+	`Name` varchar(255) NOT NULL,
+	`NormalizedName` varchar(255) NOT NULL COMMENT 'Casefolded, punctuation-free title used for matching',
+	`Language` varchar(64) DEFAULT NULL,
+	PRIMARY KEY (`id`),
+	KEY `work_alias_normalized` (`NormalizedName`),
+	CONSTRAINT `work_alias_work_fk` FOREIGN KEY (`WorkID`) REFERENCES `work` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE `kliros_manager`.`resource` (
 	`id` int NOT NULL AUTO_INCREMENT,
 	`DisplayName` varchar(255) DEFAULT NULL,
 	`OriginalName` varchar(255) NOT NULL, 
 	`MetaData` json, 
-	`GroupID` int DEFAULT NULL, 
+	`ParentID` int DEFAULT NULL COMMENT 'Resource this one was derived from, such as an edition or arrangement',
 	`Source` varchar(255) DEFAULT NULL, 
 	`UserID` int NOT NULL COMMENT 'Uploader of the resource',
-	`Reviewed` boolean DEFAULT false, 
+	`UploadDate` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	`Status` enum('unmoderated', 'approved', 'rejected', 'replaced', 'deleted') NOT NULL DEFAULT 'unmoderated' COMMENT 'Only approved resources are public',
 	`ReviewerId` int DEFAULT NULL COMMENT 'User who reviewed the resource',
 	`ReviewedAt` datetime DEFAULT NULL,
-	`Public` boolean DEFAULT false COMMENT 'Whether this resource is visible to everyone (Public) or only moderators (Private)',
+	`ReplacedBy` int DEFAULT NULL COMMENT 'Better copy that replaced this resource',
+	`WorkID` int DEFAULT NULL COMMENT 'Piece of music this score is a copy of',
+	`ModerationFlags` json NOT NULL COMMENT 'Import checks for moderators, such as near_duplicate or not_sheet_music',
+	`RejectionReasonCode` varchar(64) DEFAULT NULL,
+	`RejectionNotes` varchar(2000) DEFAULT NULL,
 	`VisualHash` varchar(255), 
 	`FileHash` varchar(64),
-	`Deleted` boolean DEFAULT false COMMENT 'Whether this resource has been soft-deleted',
 	`DownloadCount` int DEFAULT 0, 
 	PRIMARY KEY (`id`),
 	KEY `UserID` (`UserID`),
+	KEY `resource_status` (`Status`, `id`),
+	KEY `resource_work` (`WorkID`),
 	CONSTRAINT `resource_ibfk_1` FOREIGN KEY (`UserID`) REFERENCES `user` (`UserID`),
 	CONSTRAINT `resource_ibfk_3` FOREIGN KEY (`ReviewerId`) REFERENCES `user` (`UserID`),
-	CONSTRAINT `resource_ibfk_2` FOREIGN KEY (`GroupID`) REFERENCES `resource` (`id`)
+	CONSTRAINT `resource_ibfk_2` FOREIGN KEY (`ParentID`) REFERENCES `resource` (`id`),
+	CONSTRAINT `resource_replaced_by_fk` FOREIGN KEY (`ReplacedBy`) REFERENCES `resource` (`id`),
+	CONSTRAINT `resource_work_fk` FOREIGN KEY (`WorkID`) REFERENCES `work` (`id`),
+	CONSTRAINT `resource_rejection_reason_fk` FOREIGN KEY (`RejectionReasonCode`) REFERENCES `rejection_reasons` (`Code`)
+) ENGINE=InnoDB DEFAULT CHARSET=latin1;
+
+CREATE TABLE `kliros_manager`.`moderation_action` (
+	`id` int NOT NULL AUTO_INCREMENT,
+	`ResourceID` int DEFAULT NULL,
+	`ModeratorID` int NOT NULL,
+	`Action` varchar(64) NOT NULL COMMENT 'approve, reject, replace, link_work, create_work, update_work, add_alias, remove_alias or merge_work',
+	`Reason` varchar(64) DEFAULT NULL,
+	`Details` json COMMENT 'Previous values, so an action can be undone by hand',
+	`CreatedAt` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (`id`),
+	KEY `moderation_action_resource` (`ResourceID`),
+	CONSTRAINT `moderation_action_resource_fk` FOREIGN KEY (`ResourceID`) REFERENCES `resource` (`id`),
+	CONSTRAINT `moderation_action_moderator_fk` FOREIGN KEY (`ModeratorID`) REFERENCES `user` (`UserID`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1;
 
 CREATE TABLE `kliros_manager`.`flag_report_reasons` (

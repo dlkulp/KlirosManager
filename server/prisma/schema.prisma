@@ -13,6 +13,14 @@ enum UserType {
   admin
 }
 
+enum ResourceStatus {
+  unmoderated
+  approved
+  rejected
+  replaced
+  deleted
+}
+
 model collection {
   id                Int                 @id @default(autoincrement())
   Name              String              @db.VarChar(255)
@@ -69,32 +77,118 @@ model metadata {
   Searchable Boolean @default(false)
 }
 
+model rejection_reasons {
+  Code           String     @id @db.VarChar(64)
+  DisplayMessage String     @db.VarChar(255)
+  resource       resource[]
+}
+
+model work {
+  id          Int          @id @default(autoincrement())
+  Name        String       @db.VarChar(255)
+  Description String       @default("") @db.VarChar(2000)
+  MetaData    Json?
+  CreatedAt   DateTime     @default(now()) @db.DateTime(0)
+  work_alias  work_alias[]
+  resource    resource[]
+}
+
+model work_alias {
+  id             Int     @id @default(autoincrement())
+  WorkID         Int
+  Name           String  @db.VarChar(255)
+  NormalizedName String  @db.VarChar(255)
+  Language       String? @db.VarChar(64)
+  work           work    @relation(fields: [WorkID], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "work_alias_work_fk")
+
+  @@index([NormalizedName], map: "work_alias_normalized")
+  @@index([WorkID], map: "work_alias_work_fk")
+}
+
 model resource {
-  id                Int                 @id @default(autoincrement())
-  DisplayName       String?             @db.VarChar(255)
-  OriginalName      String              @db.VarChar(255)
-  MetaData          Json?
-  GroupID           Int?
-  Source            String?             @db.VarChar(255)
-  UserID            Int
-  Reviewed          Boolean?            @default(false)
-  ReviewerId        Int?
-  ReviewedAt        DateTime?           @db.DateTime(0)
-  Public            Boolean?            @default(false)
-  VisualHash        String?             @db.VarChar(255)
-  FileHash          String?             @db.VarChar(64)
-  Deleted           Boolean?            @default(false)
-  DownloadCount     Int?                @default(0)
-  resource          resource?           @relation("resourceToresource_GroupID", fields: [GroupID], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "resource_ibfk_2")
-  user              user                @relation(fields: [UserID], references: [UserID], onDelete: Restrict, onUpdate: Restrict, map: "resource_ibfk_1")
-  reviewer          user?               @relation("resourceReviewedByUser", fields: [ReviewerId], references: [UserID], onDelete: Restrict, onUpdate: Restrict, map: "resource_ibfk_3")
-  collection_member collection_member[]
-  other_resource    resource[]          @relation("resourceToresource_GroupID")
-  favorites         favorites[]
+  id                  Int                 @id @default(autoincrement())
+  DisplayName         String?             @db.VarChar(255)
+  OriginalName        String              @db.VarChar(255)
+  MetaData            Json?
+  ParentID            Int?
+  Source              String?             @db.VarChar(255)
+  UserID              Int
+  UploadDate          DateTime            @default(now()) @db.DateTime(0)
+  Status              ResourceStatus      @default(unmoderated)
+  ReviewerId          Int?
+  ReviewedAt          DateTime?           @db.DateTime(0)
+  ReplacedBy          Int?
+  WorkID              Int?
+  ModerationFlags     Json
+  RejectionReasonCode String?             @db.VarChar(64)
+  RejectionNotes      String?             @db.VarChar(2000)
+  VisualHash          String?             @db.VarChar(255)
+  FileHash            String?             @db.VarChar(64)
+  DownloadCount       Int?                @default(0)
+  parent              resource?           @relation("resourceToresource_ParentID", fields: [ParentID], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "resource_ibfk_2")
+  replacement         resource?           @relation("resourceToresource_ReplacedBy", fields: [ReplacedBy], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "resource_replaced_by_fk")
+  user                user                @relation(fields: [UserID], references: [UserID], onDelete: Restrict, onUpdate: Restrict, map: "resource_ibfk_1")
+  reviewer            user?               @relation("resourceReviewedByUser", fields: [ReviewerId], references: [UserID], onDelete: Restrict, onUpdate: Restrict, map: "resource_ibfk_3")
+  work                work?               @relation(fields: [WorkID], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "resource_work_fk")
+  rejection_reason    rejection_reasons?  @relation(fields: [RejectionReasonCode], references: [Code], onDelete: Restrict, onUpdate: Restrict, map: "resource_rejection_reason_fk")
+  collection_member   collection_member[]
+  children            resource[]          @relation("resourceToresource_ParentID")
+  replaced_resources  resource[]          @relation("resourceToresource_ReplacedBy")
+  favorites           favorites[]
+  moderation_action   moderation_action[]
+  flag_reports        flag_reports[]
 
   @@index([UserID], map: "UserID")
-  @@index([GroupID], map: "resource_ibfk_2")
+  @@index([ParentID], map: "resource_ibfk_2")
   @@index([ReviewerId], map: "resource_ibfk_3")
+  @@index([ReplacedBy], map: "resource_replaced_by_fk")
+  @@index([Status, id], map: "resource_status")
+  @@index([WorkID], map: "resource_work")
+  @@index([RejectionReasonCode], map: "resource_rejection_reason_fk")
+}
+
+model moderation_action {
+  id          Int       @id @default(autoincrement())
+  ResourceID  Int?
+  ModeratorID Int
+  Action      String    @db.VarChar(64)
+  Reason      String?   @db.VarChar(64)
+  Details     Json?
+  CreatedAt   DateTime  @default(now()) @db.DateTime(0)
+  resource    resource? @relation(fields: [ResourceID], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "moderation_action_resource_fk")
+  moderator   user      @relation(fields: [ModeratorID], references: [UserID], onDelete: Restrict, onUpdate: Restrict, map: "moderation_action_moderator_fk")
+
+  @@index([ResourceID], map: "moderation_action_resource")
+  @@index([ModeratorID], map: "moderation_action_moderator_fk")
+}
+
+model flag_report_reasons {
+  Code           String         @id @db.VarChar(64)
+  DisplayMessage String         @db.VarChar(255)
+  flag_reports   flag_reports[]
+}
+
+model flag_reports {
+  id               Int                 @id @default(autoincrement())
+  ResourceID       Int
+  UserID           Int?
+  ReasonCode       String              @db.VarChar(64)
+  Notes            String              @default("") @db.VarChar(2000)
+  CreationDate     DateTime            @default(now()) @db.DateTime(0)
+  ResolutionDate   DateTime?           @db.DateTime(0)
+  IsSustained      Boolean             @default(false)
+  ResolutionUserID Int?
+  ResolutionNotes  String              @default("") @db.VarChar(2000)
+  resource         resource            @relation(fields: [ResourceID], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "flag_reports_resource_fk")
+  reporter         user?               @relation("flagReportReporter", fields: [UserID], references: [UserID], onDelete: Restrict, onUpdate: Restrict, map: "flag_reports_user_fk")
+  reason           flag_report_reasons @relation(fields: [ReasonCode], references: [Code], onDelete: Restrict, onUpdate: Restrict, map: "flag_reports_reason_fk")
+  resolver         user?               @relation("flagReportResolver", fields: [ResolutionUserID], references: [UserID], onDelete: Restrict, onUpdate: Restrict, map: "flag_reports_resolver_fk")
+
+  @@index([ResolutionDate, CreationDate, id], map: "flag_reports_pending")
+  @@index([ResourceID], map: "flag_reports_resource")
+  @@index([UserID], map: "flag_reports_user_fk")
+  @@index([ReasonCode], map: "flag_reports_reason_fk")
+  @@index([ResolutionUserID], map: "flag_reports_resolver_fk")
 }
 
 model user {
@@ -108,4 +202,7 @@ model user {
   favorites             favorites[]
   resource             resource[]
   reviewed_resource    resource[]             @relation("resourceReviewedByUser")
+  moderation_action    moderation_action[]
+  reported_flags       flag_reports[]         @relation("flagReportReporter")
+  resolved_flags       flag_reports[]         @relation("flagReportResolver")
 }
