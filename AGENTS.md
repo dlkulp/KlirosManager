@@ -6,15 +6,15 @@ This file holds durable repository knowledge. It is checked in so every contribu
 
 ## Layout
 
-- `vibe/`: Python Flask proof of concept (score import, OCR, hashing, metadata). Setup, settings and API are in [vibe/README.md](vibe/README.md).
-- `client/`, `frontend/`, `server/`: JavaScript UI and Node server; see [README.md](README.md).
+- `server/`: Python Flask proof of concept (score import, OCR, hashing, metadata). Setup, settings and API are in [server/README.md](server/README.md).
+- `frontend/`: Vue/Quasar UI; see [README.md](README.md).
 - `about/`: design docs. `prototypes/`: experiments and sample files.
 
-## vibe
+## server
 
-- Run tests from `vibe/` with `.venv\Scripts\python.exe -m unittest discover -s tests`. Modules are imported as `from service.X import ...`.
+- Run tests from `server/` with `.venv\Scripts\python.exe -m unittest discover -s tests`. Modules are imported as `from service.X import ...`.
 - PyMuPDF is imported as `fitz`; recent versions print a deprecation warning on import, which can be ignored.
-- Score PDF text extraction (MuseScore, Sibelius, LilyPond, and how to add more) is documented in the "Score PDF extraction" section of [vibe/README.md](vibe/README.md). Key rules:
+- Score PDF text extraction (MuseScore, Sibelius, LilyPond, and how to add more) is documented in the "Score PDF extraction" section of [server/README.md](server/README.md). Key rules:
   - Layout logic lives in the shared `LyricLayoutExtractor`; program subclasses only handle detection, music fonts and spacing tweaks.
   - Footers are optional and not tied to a program or website: on each page the footer is the lowest block of text under the music. Don't match specific taglines (for example Mutopia's).
   - Test with synthetic PDFs built with `fitz`. Commit real samples only if they are public domain or freely licensed.

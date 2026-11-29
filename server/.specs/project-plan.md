@@ -1,4 +1,4 @@
-# Kliros Manager Vibe
+# Kliros Manager Server
 
 **Status**: Approved
 **Created**: 2026-11-09
@@ -6,7 +6,7 @@
 
 ## 1. Project Summary
 
-Build a locally run score-upload and analysis application rooted in `vibe/`. A Python Flask application serves a vanilla HTML/CSS/JavaScript interface and the Import Score wizard. The app persists uploaded score files beneath a configurable local folder and stores application data in `db.json`.
+Build a locally run score-upload and analysis application rooted in `server/`. A Python Flask application serves a vanilla HTML/CSS/JavaScript interface and the Import Score wizard. The app persists uploaded score files beneath a configurable local folder and stores application data in `db.json`.
 
 ## 2. Requirements & Scope
 
@@ -117,7 +117,7 @@ Acceptance checks:
 
 Use Python 3.x in a virtual environment and install the chosen pip packages for Flask, OCR integration, PDF rendering, and image hashing. Install the Tesseract executable separately and make it available on `PATH`; install Poppler or the selected PDF renderer's equivalent if required. Ensure the process can write to the configured upload folder, settings file, and `db.json` location.
 
-Run the Flask application locally from the `vibe/` project root. Keep generated uploads, settings, and database data local; do not require Azure credentials, network storage, a remote database, or container tooling.
+Run the Flask application locally from the `server/` project root. Keep generated uploads, settings, and database data local; do not require Azure credentials, network storage, a remote database, or container tooling.
 
 ## 10. Deferred Work
 

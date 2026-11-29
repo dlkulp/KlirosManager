@@ -10,18 +10,14 @@ Read more: [About](about/README.md)
 
 Shared notes for contributors and AI coding agents are kept in [AGENTS.md](AGENTS.md). Add durable lessons there or to the relevant README so they are checked in.
 
-### Client
+### Frontend
 
-cd into the /client folder, run `npm run dev` to run the front-end locally. Run `npm run build` to compile the ui and copy it into the /server folder for consumption there.
+The Vue/Quasar UI is in [frontend/](frontend/). From that directory, run `npm install` and `npm run dev` to start it locally, or `npm run build` to build it. The development server proxies `/api` requests to Flask on port 5000. See the [frontend README](frontend/README.md) for more commands.
 
 ### Server
 
-cd into the /server folder, run `npm start` to run the server locally. Hit all the UI routes like normal but now any /api/v1/* routes can be resolved.
+The Flask app is in [server/](server/). It serves its own vanilla JavaScript UI as well as the `/api/*` routes. See the [server README](server/README.md) for setup, local run instructions, and tests.
 
-#### Prisma
+### Design
 
-If db changes are needed, run `npx prisma db pull` to get the newest models then run `npx prisma generate` to create the client library.
-
-#### Design
-
-Design docs are stored in the /about folder
+Design docs are stored in [about/](about/).

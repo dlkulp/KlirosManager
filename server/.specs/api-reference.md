@@ -1,10 +1,10 @@
 # Kliros Manager Backend API
 
-Reference for the current Flask PoC in `vibe/app.py`. The dependency-free TypeScript client and request/response DTOs are in [api-client.ts](api-client.ts). Field casing matches the wire format, including `UserID`, collection `UserId`, and response and update request `metadata`.
+Reference for the current Flask PoC in `server/app.py`. The dependency-free TypeScript client and request/response DTOs are in [api-client.ts](api-client.ts). Field casing matches the wire format, including `UserID`, collection `UserId`, and response and update request `metadata`.
 
 ## Transport and Authentication
 
-- Base URL: the running app origin, currently `http://127.0.0.1:5004`. Paths below include `/api`; do not append `/api` to the client's `baseUrl`.
+- Base URL: the running app origin, by default `http://127.0.0.1:5000`. Paths below include `/api`; do not append `/api` to the client's `baseUrl`.
 - Responses are JSON except file, download, and thumbnail responses, which are binary.
 - Login is a demo session, not real identity-provider authentication: `POST /api/login` takes `{"email": "..."}` and signs in the user with that email (trimmed, case-insensitive) without a password. Non-JSON bodies and values without `@` return 400; unknown emails return 401. Seeded accounts are `admin@kliros.invalid` (admin), `mod@kliros.invalid` (moderator), and `user@kliros.invalid` (regular). Logout takes no request body.
 - Flask uses a session cookie, not a bearer token. The wrapper sends `credentials: "include"`; a native/mobile client must maintain an equivalent cookie jar through its fetch adapter.
@@ -337,4 +337,4 @@ const objectUrl = URL.createObjectURL(download.body);
 URL.revokeObjectURL(objectUrl);
 ```
 
-The wrapper requires standard fetch, FormData, Blob, URLSearchParams, and AbortSignal APIs (modern browsers or a compatible native/Node adapter). Pass an `AbortSignal` as the method's options argument for cancellation. The TypeScript source is a handoff artifact for another frontend; the existing vanilla-JS PoC does not import it and still has no frontend build step. Validate with TypeScript using `--strict --noEmit --target ES2022 --module ES2022 --lib ES2022,DOM api-client.ts`. With frontend dependencies installed, run `.\frontend\node_modules\.bin\tsc.cmd --strict --noEmit --target ES2022 --module ES2022 --lib ES2022,DOM vibe\tests\test_api_client.ts` from the repository root to check the import response type in both client copies.
+The wrapper requires standard fetch, FormData, Blob, URLSearchParams, and AbortSignal APIs (modern browsers or a compatible native/Node adapter). Pass an `AbortSignal` as the method's options argument for cancellation. The TypeScript source is a handoff artifact for another frontend; the existing vanilla-JS PoC does not import it and still has no frontend build step. Validate with TypeScript using `--strict --noEmit --target ES2022 --module ES2022 --lib ES2022,DOM api-client.ts`. With frontend dependencies installed, run `.\frontend\node_modules\.bin\tsc.cmd --strict --noEmit --target ES2022 --module ES2022 --lib ES2022,DOM server\tests\test_api_client.ts` from the repository root to check the import response type in both client copies.

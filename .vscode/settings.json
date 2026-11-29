@@ -1,9 +1,13 @@
 {
 	"editor.insertSpaces": false,
 	"editor.detectIndentation": false,
-	"python.testing.pytestArgs": [
-		"vibe"
+	"python.testing.cwd": "${workspaceFolder}\\server",
+	"python.testing.unittestArgs": [
+		"-s",
+		"tests",
+		"-p",
+		"test_*.py"
 	],
-	"python.testing.unittestEnabled": false,
-	"python.testing.pytestEnabled": true
+	"python.testing.unittestEnabled": true,
+	"python.testing.pytestEnabled": false
 }

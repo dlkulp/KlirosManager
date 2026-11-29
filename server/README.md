@@ -1,10 +1,12 @@
-# Kliros Manager Vibe PoC
+# Kliros Manager Server PoC
 
 A local Flask app for importing scores, extracting text from their first page, comparing hashes, and suggesting metadata. The browser UI uses vanilla JavaScript and locally served Pico CSS. The home page shows recent works, `/search` browses the collection, and detail pages show the original, metadata, uploader profile, favorites, and collection actions. Login is a fake local demo session (email lookup, no password); no external identity provider is used. No Azure service, remote database, container configuration, or deployment tooling is included.
 
 ## Run locally
 
 From this directory, create a virtual environment and install the Python packages:
+
+If you moved an existing virtual environment from the old `vibe` directory, recreate it here; virtual environments are not portable.
 
 ```powershell
 python -m venv .venv
@@ -55,7 +57,7 @@ Relative paths resolve from this project directory; absolute paths are also acce
 
 `db.json` and each settings update use atomic file replacement. This store is intended for one local Flask process, not concurrent writers or multiple app instances. Back up `db.json` and the upload folder together if the local library matters.
 
-Schema version 10 adds `flag_reports` and the seeded `flag_report_reasons` lookup. Schema version 11 replaces the resource `Public`, `Reviewed` and `Deleted` booleans with `Status`, renames `GroupID` to `ParentID`, adds `ReplacedBy`, `WorkID`, rejection fields and `ModerationFlags`, and adds `work`, `work_alias`, `rejection_reasons` and `moderation_action`; existing non-deleted resources become `approved`. Schema version 12 adds the resource `UploadDate` (set to the current time on import); existing resources take their stored file's modified time, or the migration time if the file is missing. Latest works, profile uploads, the upload-date search sort and the moderation queue order by `UploadDate`, then id. Existing JSON databases migrate automatically when opened, preserving resources, users, collections, and prior schema migrations. The SQL reference schema in `../server/db/create_db.sql` includes the same tables; the Flask PoC does not connect to or migrate a MySQL server.
+Schema version 10 adds `flag_reports` and the seeded `flag_report_reasons` lookup. Schema version 11 replaces the resource `Public`, `Reviewed` and `Deleted` booleans with `Status`, renames `GroupID` to `ParentID`, adds `ReplacedBy`, `WorkID`, rejection fields and `ModerationFlags`, and adds `work`, `work_alias`, `rejection_reasons` and `moderation_action`; existing non-deleted resources become `approved`. Schema version 12 adds the resource `UploadDate` (set to the current time on import); existing resources take their stored file's modified time, or the migration time if the file is missing. Latest works, profile uploads, the upload-date search sort and the moderation queue order by `UploadDate`, then id. Existing JSON databases migrate automatically when opened, preserving resources, users, collections, and prior schema migrations. The SQL reference schema in `db/create_db.sql` includes the same tables; the Flask PoC does not connect to or migrate a MySQL server.
 
 ## API
 

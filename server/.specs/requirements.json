@@ -1,5 +1,5 @@
 {
-  "projectName": "Kliros Manager Vibe",
+  "projectName": "Kliros Manager Server",
   "description": "A locally run sheet-music upload and analysis web app with a Flask API and HTML frontend. Containerization is a later phase and is out of scope for the initial implementation.",
   "mode": "new",
   "services": [

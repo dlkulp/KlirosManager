@@ -1,6 +1,6 @@
 # New score flow
 
-How a score gets into the library in the `vibe/` proof of concept, and how we want it to work. Moderation is covered in [moderation.md](moderation.md).
+How a score gets into the library in the `server/` proof of concept, and how we want it to work. Moderation is covered in [moderation.md](moderation.md).
 
 **Status:** most of the [proposed flow](#proposed-flow) is now implemented: import flags instead of rejections, the `Status` column, replacements, and works with aliases. [How it worked before](#how-it-worked-before) is kept for reference. The uploader proposals in step 6 ("same work", "better copy") are not built yet; moderators link works and confirm replacements from the `/moderation` queue instead. See the [summary](#summary-of-proposed-changes) for details.
 

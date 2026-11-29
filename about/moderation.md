@@ -1,6 +1,6 @@
 # Moderation
 
-Early thinking on how uploaded scores get reviewed before they are public. This is a companion to [newScoreFlow.md](newScoreFlow.md). The `Status` column, the moderation queue (`/moderation`), the audit log and user flag reports are implemented in the Flask PoC as described below. Uploader proposals, undo and restore are still proposals. API details are in [the API reference](../vibe/.specs/api-reference.md#moderation).
+Early thinking on how uploaded scores get reviewed before they are public. This is a companion to [newScoreFlow.md](newScoreFlow.md). The `Status` column, the moderation queue (`/moderation`), the audit log and user flag reports are implemented in the Flask PoC as described below. Uploader proposals, undo and restore are still proposals. API details are in [the API reference](../server/.specs/api-reference.md#moderation).
 
 ## Roles
 
@@ -85,7 +85,7 @@ The Flask PoC stores one report per submission in `flag_reports`: `id`, `Resourc
 - Admins can save draft notes without resolving (`PATCH /api/admin/flag-reports/{id}/notes`) and resolve through `PATCH /api/admin/flag-reports/{id}/resolve` with a boolean `is_sustained` and optional `resolution_notes` (omitted keeps the saved notes). Both notes fields are limited to 2000 characters.
 - Sustaining a report records the decision only; it does not change the score. The admin edits metadata or deletes the score from its detail page, then records what they did in the notes. To combine a flagged score with a better copy, the admin enters the number of the score to keep on the flag card. This uses the same `replace` action as the moderation queue, so both scores must be `unmoderated` or `approved`. The page appends "Combined into score #N." to the saved notes and leaves the flag pending for the admin to sustain. Resolved reports remain stored and cannot have their resolution overwritten.
 
-The SQL reference schema and automatic JSON schema-version-10 migration include both tables. Contracts and client methods are in [the API reference](../vibe/.specs/api-reference.md#flag-reports).
+The SQL reference schema and automatic JSON schema-version-10 migration include both tables. Contracts and client methods are in [the API reference](../server/.specs/api-reference.md#flag-reports).
 
 ## Audit log (implemented)
 
