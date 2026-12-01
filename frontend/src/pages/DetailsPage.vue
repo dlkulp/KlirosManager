@@ -73,7 +73,7 @@
             <h6>Actions:</h6>
             <div class="">
               <template v-if="owner">
-                <q-btn icon="edit" color="info" class="text-body2 q-ma-xs">&nbsp;Edit</q-btn>
+                <q-btn icon="edit" color="info" class="text-body2 q-ma-xs" @click="setupEdit()">&nbsp;Edit</q-btn>
                 <q-btn icon="delete" color="negative" class="text-body2 q-ma-xs" @click="promptDelete()">&nbsp;Delete</q-btn>
               </template>
               <q-btn icon="flag" color="warning" class="text-body2 q-ma-xs">&nbsp;Report</q-btn>
@@ -82,6 +82,20 @@
         </div>
       </section>
     </div>
+    <q-dialog v-model="edit">
+      <q-card>
+        <q-card-section>
+          <edit-score
+            :original-name="detail.resource.OriginalName"
+            :score="item"
+            :thumbnail_url="detail.resource.thumbnail_url || ''"
+            :thumbnail_srcset="detail.resource.thumbnail_srcset || ''"
+            :preview="false"
+            :header="false"
+            @update="update()" />
+        </q-card-section>
+      </q-card>
+    </q-dialog>
   </q-page>
 </template>
 
@@ -92,13 +106,14 @@
 </style>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { ResourceDetailResponseDto, KlirosApi } from "@/types/api-client";
+import { computed, onMounted, reactive, ref } from "vue";
+import { ResourceDetailResponseDto, KlirosApi, UpdateResourceRequestDto, JsonValue, MetadataDto } from "@/types/api-client";
 import { store } from "@/helpers/store";
 import { PdfViewer } from "vue-pdfz";
 import "vue-pdfz/style.css";
 import { useRouter } from "vue-router";
 import { useQuasar } from "quasar";
+import EditScore from "@/components/EditScore.vue";
 
 const { scoreId } = defineProps<{
   scoreId: string;
@@ -106,6 +121,22 @@ const { scoreId } = defineProps<{
 const $q = useQuasar();
 const starred = ref<boolean>(false);
 const router = useRouter();
+
+const detail = ref<ResourceDetailResponseDto | null>(null);
+const api = new KlirosApi();
+const title = ref<string>();
+const english = ref<boolean>(true);
+const attribution = ref<string>();
+const owner = computed(() => {
+  if (detail.value)
+    return detail.value.uploader.UserID === store.user?.user.UserID;
+  return false;
+});
+const edit = ref<boolean>(false);
+const item = reactive<UpdateResourceRequestDto>({
+  DisplayName: "",
+  metadata: {}
+});
 
 async function promptDelete() {
   $q.dialog({
@@ -134,16 +165,33 @@ async function starToggle(resourceId: number) {
   }
 }
 
-const detail = ref<ResourceDetailResponseDto | null>(null);
-const api = new KlirosApi();
-const title = ref<string>();
-const english = ref<boolean>(true);
-const attribution = ref<string>();
-const owner = computed(() => {
+function setupEdit() {
   if (detail.value)
-    return detail.value.uploader.UserID === store.user?.user.UserID;
-  return false;
-});
+    item.DisplayName = detail.value.resource.title;
+
+  // Auto populate the item's metadata fields
+  if (detail.value && item.metadata)
+    for (let val in detail.value.metadata)
+      item.metadata[val] = detail.value.metadata[val] as JsonValue;
+
+  edit.value = true;
+}
+
+async function update() {
+  let id = detail.value?.resource.id;
+  if (item && id) {
+    let resp = await api.updateResource(id, item);
+
+    // Update page to reflect changes
+    if (resp.status == "updated" && detail.value?.metadata)
+      for (let val in item.metadata)
+        if (item.metadata[val] !== "")
+          detail.value.metadata[val] = item.metadata[val] as string;
+
+    // Hide popup
+    edit.value = false;
+  }
+}
 
 onMounted(async() => {
   try {

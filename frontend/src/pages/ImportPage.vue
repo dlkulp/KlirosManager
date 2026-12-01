@@ -97,28 +97,12 @@
           </q-uploader>
         </q-tab-panel>
         <q-tab-panel name="metadata" id="metadata">
-          <div class="text-h4">Describe your score</div>
-          <p class="text-caption text-italic" v-if="uploaded">{{ uploaded.upload.OriginalName }}</p>
-          <div v-if="uploaded" class="row q-col-gutter-md">
-            <div class="col">
-              <q-form v-if="metaDataDefs && item.metadata" class="row justify-start q-col-gutter-md">
-                <q-input
-                  class="col-xs-12"
-                  filled
-                  v-model="item.DisplayName"
-                  label="Title"
-                  :rules="[val => !!val || 'Required']"
-                />
-                <display-meta-data :metadata="metaDataDefs.metadata_fields" :item="item" />
-              </q-form>
-              <q-btn icon="save" style="margin-left: auto" color="secondary" label="Save Details" @click="update()" />
-            </div>
-            <div class="col-xs-8 col-md-auto text-center">
-              <div class="sticky">
-                <img height="600px" width="464px" :src="`${uploaded.upload.thumbnail_url}/600` " :src-set="uploaded.upload.thumbnail_srcset" />
-              </div>
-            </div>
-          </div>
+          <edit-score v-if="uploaded"
+            :original-name="uploaded.upload.OriginalName"
+            :score="item"
+            :thumbnail_url="uploaded.upload.thumbnail_url || ''"
+            :thumbnail_srcset="uploaded.upload.thumbnail_srcset || ''"
+            @update="update()" />
         </q-tab-panel>
         <q-tab-panel name="review">
           <div class="text-h4 q-mb-md">Review</div>
@@ -151,9 +135,9 @@ h4 {margin: 2rem 0rem 1rem}
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
-import { KlirosApi, ImportCheckResponseDto, ImportDuplicateResponseDto, SiteMetadataResponseDto, ImportCreatedResponseDto, UpdateResourceRequestDto, MetadataDto, JsonValue } from "@/types/api-client";
+import { KlirosApi, ImportCheckResponseDto, ImportDuplicateResponseDto, ImportCreatedResponseDto, UpdateResourceRequestDto, MetadataDto, JsonValue } from "@/types/api-client";
 import { useQuasar } from "quasar";
-import DisplayMetaData from "@/components/DisplayMetaData.vue";
+import EditScore from "@/components/EditScore.vue";
 
 const $q = useQuasar();
 const api = new KlirosApi();
@@ -162,7 +146,6 @@ const uploadHasError = ref<boolean>(false);
 const uploadDuplicate = ref<boolean>(false);
 const uploadResp = ref<ImportCheckResponseDto>();
 const uploaded = ref<ImportCreatedResponseDto>();
-const metaDataDefs = ref<SiteMetadataResponseDto>();
 const item = reactive<UpdateResourceRequestDto>({
   DisplayName: "",
   metadata: {}
@@ -178,7 +161,6 @@ function onRejected(rejectedEntries: any[]) {
 
 async function upload(file: File) {
   uploadResp.value = await api.checkImport({file, filename: file.name});
-  console.log(uploadResp.value)
   if (uploadResp.value.status !== "created") {
     uploadHasError.value = true;
     if(uploadResp.value.status == 'duplicate' && (uploadResp.value as ImportDuplicateResponseDto).match_type == 'sha256')
@@ -200,22 +182,10 @@ function deleteItem(uploaderDelete: (file: File) => void, file: File) {
 
 // Metadata functions
 async function setupMetaData() {
-  // Get metadata defs
-  metaDataDefs.value = await api.getSiteMetadata();
   if (uploaded.value)
     item.DisplayName = uploaded.value.upload.title;
   if (!item.metadata)
     item.metadata = {};
-
-  // Quasar needs default values for the form fields to load and render properly
-  for (let data of metaDataDefs.value.metadata_fields) {
-    let val: any;
-    if (data.Type == "string" || data.Type == "date")
-      val = "";
-    else if (data.Type == "number")
-        val = 0;
-    item.metadata[data.Name] = val;
-  }
 
   // Auto populate the item's metadata fields coming from the inferred set
   if (uploaded.value)
