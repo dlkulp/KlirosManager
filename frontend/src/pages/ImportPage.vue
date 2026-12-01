@@ -55,7 +55,7 @@
                         dense
                         icon="open_in_browser"
                         color="secondary"
-                        :to="(uploadResp as ImportDuplicateResponseDto).duplicate.detail_url"
+                        :to="(uploadResp as ImportDuplicateResponseDto).duplicate?.detail_url || ''"
                       >
                       See Score
                     </q-btn>
@@ -66,9 +66,9 @@
                         {{ file.name }}
                       </q-item-label>
                       <q-item-label v-if="uploadHasError">
-                        <span v-if="uploadResp?.status == 'rejected'">
+                        <!-- <span v-if="uploadResp?.status == 'rejected'">
                           This pdf does not seem to be sheet music.
-                        </span>
+                        </span> -->
                         <span v-if="uploadDuplicate">
                           We already have this exact pdf in our library.
                         </span>
@@ -178,6 +178,7 @@ function onRejected(rejectedEntries: any[]) {
 
 async function upload(file: File) {
   uploadResp.value = await api.checkImport({file, filename: file.name});
+  console.log(uploadResp.value)
   if (uploadResp.value.status !== "created") {
     uploadHasError.value = true;
     if(uploadResp.value.status == 'duplicate' && (uploadResp.value as ImportDuplicateResponseDto).match_type == 'sha256')
