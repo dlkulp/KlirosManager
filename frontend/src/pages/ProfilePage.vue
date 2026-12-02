@@ -15,21 +15,21 @@
           </div>
           <span class="row">
             <div class="q-ma-sm q-pa-xs column items-center justify-start">
-              <span><span v-if="store.isLoggedIn">Your </span>Uploads</span>
+              <span><span v-if="currIsLogged">Your </span>Uploads</span>
               <span class="text-caption">{{ user.uploads.length }}</span>
             </div>
-            <div v-if="store.isLoggedIn" class="q-ma-sm q-pa-xs column items-center justify-start">
+            <div v-if="currIsLogged" class="q-ma-sm q-pa-xs column items-center justify-start">
               <span>Starred</span>
               <span class="text-caption">{{ favoriteCount }}</span>
             </div>
-            <div v-if="store.isLoggedIn" class="q-ma-sm q-pa-xs column items-center justify-start">
+            <div v-if="currIsLogged" class="q-ma-sm q-pa-xs column items-center justify-start">
               <span>Collections</span>
               <span class="text-caption">{{ collectionCount }}</span>
             </div>
           </span>
         </q-card>
       </section>
-      <template v-if="store.isLoggedIn">
+      <template v-if="currIsLogged">
         <h6 class="q-ml-lg">Favorites:</h6>
         <ScoreGrid :score-arr="(user as ProfileResponseDto).favorites"></ScoreGrid>
       </template>
@@ -66,9 +66,11 @@ const favoriteCount = computed(() => {
   let profile = user.value;
   return profile && "favorites" in profile ? profile.favorites.length : undefined;
 });
+const currIsLogged = ref<boolean>(false);
 
 onMounted(async() => {
-  if (store.user) {
+  if (store.user && store.user.user.UserID === Number(userId)) {
+    currIsLogged.value = true;
     try {
       // This refreshes the info to make sure we have any updates (favorites, collections, etc.)
       store.user = await api.getProfile();
