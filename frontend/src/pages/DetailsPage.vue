@@ -63,8 +63,8 @@
             <q-card>
               <q-card-section>
                 <template  v-for="(value, key) in detail.metadata" :key="key">
-                  <p class="q-mb-xs">{{ key }}</p>
-                  <p class="text-caption text-weight-thin">{{ value }}</p>
+                  <p class="q-mb-xs text-caption text-weight-thin">{{ key }}</p>
+                  <p class="">{{ value }}</p>
                 </template>
               </q-card-section>
             </q-card>
@@ -72,11 +72,11 @@
           <div class="q-mt-md" id="actions">
             <h6>Actions:</h6>
             <div class="">
-              <template v-if="owner">
+              <template v-if="elevated">
                 <q-btn icon="edit" color="info" class="text-body2 q-ma-xs" @click="setupEdit()">&nbsp;Edit</q-btn>
                 <q-btn icon="delete" color="negative" class="text-body2 q-ma-xs" @click="promptDelete()">&nbsp;Delete</q-btn>
               </template>
-              <q-btn icon="flag" color="warning" class="text-body2 q-ma-xs">&nbsp;Report</q-btn>
+              <q-btn icon="flag" color="warning" class="text-body2 q-ma-xs" @click="setupReport()">&nbsp;Report</q-btn>
             </div>
           </div>
         </div>
@@ -96,6 +96,40 @@
         </q-card-section>
       </q-card>
     </q-dialog>
+    <q-dialog v-model="flagDialog">
+      <q-card>
+        <q-card-section>
+          <h6 class="text-warning">Report this score</h6>
+          <p class="text-caption text-italic">Please select a reason for reporting this score.</p>
+          <q-select
+            v-if="flagReasons"
+            v-model="flagRequestDto.reason"
+            :options="flagReasons.reasons"
+            option-value="Code"
+            option-label="DisplayMessage"
+            label="Select a reason to report"
+            emit-value
+            map-otions
+            filled
+            dense
+            color="warning"
+          />
+        </q-card-section>
+        <q-card-section>
+          <q-input
+            v-model="flagRequestDto.notes"
+            label="Additional information about your report"
+            filled
+            type="textarea"
+            color="warning"
+          />
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="Cancel" v-close-popup />
+          <q-btn filled label="Submit" color="warning" @click="submitFlag()" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
   </q-page>
 </template>
 
@@ -107,7 +141,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { ResourceDetailResponseDto, KlirosApi, UpdateResourceRequestDto, JsonValue, MetadataDto } from "@/types/api-client";
+import { ResourceDetailResponseDto, KlirosApi, UpdateResourceRequestDto, JsonValue, CreateFlagReportRequestDto, FlagReportReasonsResponseDto } from "@/types/api-client";
 import { store } from "@/helpers/store";
 import { PdfViewer } from "vue-pdfz";
 import "vue-pdfz/style.css";
@@ -127,15 +161,23 @@ const api = new KlirosApi();
 const title = ref<string>();
 const english = ref<boolean>(true);
 const attribution = ref<string>();
-const owner = computed(() => {
+const elevated = computed(() => {
   if (detail.value)
-    return detail.value.uploader.UserID === store.user?.user.UserID;
+    return detail.value.uploader.UserID === store.user?.user.UserID
+      || store.user?.user.UserType === "moderator"
+      || store.user?.user.UserType === "admin";
   return false;
 });
 const edit = ref<boolean>(false);
 const item = reactive<UpdateResourceRequestDto>({
   DisplayName: "",
   metadata: {}
+});
+const flagReasons = ref<FlagReportReasonsResponseDto>();
+const flagDialog = ref<boolean>(false);
+const flagRequestDto: CreateFlagReportRequestDto = reactive({
+  reason: "",
+  notes: ""
 });
 
 async function promptDelete() {
@@ -193,8 +235,29 @@ async function update() {
   }
 }
 
+function setupReport() {
+  flagDialog.value = true;
+  flagRequestDto.reason = "";
+  flagRequestDto.notes = "";
+}
+
+async function submitFlag() {
+  if (flagRequestDto.reason && detail.value)
+    try {
+      await api.reportResource(detail.value.resource.id, flagRequestDto);
+      $q.notify({ type: "positive", message: "Report submitted successfully." });
+      flagDialog.value = false;
+    } catch (error) {
+      console.log(error)
+      $q.notify({ type: "negative", message: error instanceof Error ? error.message : "Failed to submit report." });
+    }
+  else
+    $q.notify({ type: "warning", message: "Please select a reason for reporting." });
+}
+
 onMounted(async() => {
   try {
+    console.log(store.user);
     detail.value = await api.getResource(Number(scoreId));
     english.value = detail.value.metadata?.["English Title"] === undefined;
     title.value = detail.value.metadata?.["English Title"] || detail.value.resource.title || "Untitled";
@@ -206,6 +269,9 @@ onMounted(async() => {
     if (store.user) {
       starred.value = store.user.favorites.filter(i => i.id === detail.value?.resource.id ).length > 0;
     }
+
+    // Get flag reasons for reporting
+    flagReasons.value = await api.getFlagReportReasons();
   } catch (error) {
     // detailStatus.textContent = error instanceof Error ? error.message : "The score could not be loaded.";
     // detailStatus.hidden = false;
