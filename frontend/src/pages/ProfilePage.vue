@@ -1,7 +1,7 @@
 <template>
   <q-page v-if="user">
     <div class="center-stripe">
-      <section class="lighten q-pa-md">
+      <section class="lighten q-pt-md q-pb-md">
         <q-card class="row items-center justify-between no-wrap q-pa-md">
           <div class="row justify-start items-center">
             <q-avatar text-color="white" color="primary" rounded size="6rem">
@@ -29,12 +29,29 @@
           </span>
         </q-card>
       </section>
-      <template v-if="currIsLogged">
-        <h6 class="q-ml-lg">Favorites:</h6>
+      <template v-if="currIsLogged && (user as ProfileResponseDto).favorites.length">
+        <h6>Favorites:</h6>
         <ScoreGrid :score-arr="(user as ProfileResponseDto).favorites"></ScoreGrid>
       </template>
-      <h6 class="q-ml-lg">Uploads:</h6>
-        <ScoreGrid :score-arr="user.uploads"></ScoreGrid>
+      <div v-if="(user as ProfileResponseDto).collections">
+        <h6>Collections</h6>
+        <q-card v-for="collection of (user as ProfileResponseDto).collections" class="q-mb-md">
+          <q-card-actions class="row items-center justify-between no-wrap">
+            <h6 class="q-mt-none">{{collection.Name}}</h6>
+            <q-btn icon="delete" color="negative" right class="text-body2 q-ma-xs" @click="promptDelete(collection.id)">&nbsp;Delete</q-btn>
+          </q-card-actions>
+          <q-separator />
+          <ScoreSlider v-if="collection.items.length" :scoreArr="collection.items" />
+          <q-card-section v-else>
+            This collection is empty. View a score and add to this collection to view here.
+          </q-card-section>
+        </q-card>
+      </div>
+      <h6>
+        <span v-if="user.uploads.length">Uploads:</span>
+        <span v-else>No uploads yet.</span>
+      </h6>
+      <ScoreGrid :score-arr="user.uploads"></ScoreGrid>
     </div>
   </q-page>
 </template>
@@ -50,9 +67,12 @@ import ScoreGrid, {
   type ScoreGridProps
 } from "@/components/ScoreGrid.vue";
 import { KlirosApi, ProfileResponseDto, PublicProfileResponseDto } from "@/types/api-client";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { store } from "@/helpers/store";
+import ScoreSlider from "@/components/ScoreSlider.vue";
+import { useQuasar } from "quasar";
 
+const $q = useQuasar();
 const { userId } = defineProps<{
   userId: string;
 }>();
@@ -66,26 +86,54 @@ const favoriteCount = computed(() => {
   let profile = user.value;
   return profile && "favorites" in profile ? profile.favorites.length : undefined;
 });
-const currIsLogged = ref<boolean>(false);
+const currIsLogged = computed(() => {
+  return store.user && store.user.user.UserID === Number(userId);
+});
+const collectionDelId = ref<number>();
 
-onMounted(async() => {
-  if (store.user && store.user.user.UserID === Number(userId)) {
-    currIsLogged.value = true;
-    try {
-      // This refreshes the info to make sure we have any updates (favorites, collections, etc.)
-      store.user = await api.getProfile();
-      user.value = store.user;
-    }
-    catch(error) {
-      console.log(error);
-    }
+async function getUser(logged: boolean) {
+  if (logged) {
+    // This refreshes the info to make sure we have any updates (favorites, collections, etc.)
+    store.user = await api.getProfile();
+    user.value = store.user;
   }
   else
-    try {
-      user.value = await api.getProfile(Number(userId));
+    user.value = await api.getProfile(Number(userId));
+}
+
+watch(currIsLogged, async (newVal, oldVal) => {
+  if (typeof newVal === "boolean")
+   getUser(newVal);
+});
+
+async function promptDelete(id: number) {
+  collectionDelId.value = id;
+  $q.dialog({
+    title: "Confirm delete?",
+    message: "Are you sure you want to remove this collection and remove all scores?",
+    cancel: true
+  }).onOk(deleteCollection);
+}
+
+async function deleteCollection() {
+  if (collectionDelId.value) {
+    let resp = await api.deleteCollection(collectionDelId.value);
+    if (resp.deleted) {
+      let id = store.user?.collections.findIndex(i => i.id == collectionDelId.value);
+      if (id) {
+        let delCol = store.user?.collections.splice(id, 1)[0];
+        if (delCol) {
+          $q.notify({ type: "positive", message: `Collection ${delCol.Name} deleted.`});
+          return;
+        }
+      }
     }
-    catch (error) {
-      console.error(error);
-    }
+  }
+  $q.notify({ type: "negative", message: "Failed to delete collection." });
+}
+
+onMounted(() => {
+  if (typeof currIsLogged.value === "boolean")
+    getUser(currIsLogged.value);
 });
 </script>

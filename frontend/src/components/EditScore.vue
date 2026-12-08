@@ -44,7 +44,7 @@
           </template>
         </q-form>
         <div class="row justify-center">
-          <q-btn icon="save" color="secondary" label="Save Details" @click="$emit('update')" />
+          <q-btn icon="save" color="positive" label="Save Details" @click="$emit('update')" />
         </div>
       </div>
       <div v-if="preview" class="col-xs-8 col-md-auto text-center">

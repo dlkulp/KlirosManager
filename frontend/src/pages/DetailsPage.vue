@@ -5,9 +5,17 @@
         <h4>{{ title }}</h4>
         <p v-if="!english">{{ detail.resource.DisplayName }}</p>
       </section>
-      <section class="row no-wrap justify-between q-mb-xs">
+      <section class="row no-wrap justify-between q-mb-sm">
         <q-btn to="/library" icon="arrow_back">Back to Library</q-btn>
         <div right>
+          <q-btn
+            v-if="store.isLoggedIn"
+            color="info"
+            icon="library_add"
+            class="q-mr-sm"
+            @click="setupCollections()">
+            &nbsp;&nbsp;Add to Collection
+          </q-btn>
           <q-btn
             v-if="store.isLoggedIn"
             :color="starred ? 'orange' : ''"
@@ -50,7 +58,7 @@
                 {{ detail.uploader_initials }}
               </q-avatar>
               <span class="text-center q-pa-sm text-capitalize text-caption">
-                {{ detail.uploader.Name }}<br />
+                <span class="text-underline">{{ detail.uploader.Name }}</span><br />
                 <span class="text-caption text-weight-thin">Joined: {{ detail.uploader.JoinedAt }}</span>
               </span>
             </div>
@@ -64,7 +72,7 @@
               <q-card-section>
                 <template  v-for="(value, key) in detail.metadata" :key="key">
                   <p class="q-mb-xs text-caption text-weight-thin">{{ key }}</p>
-                  <p class="">{{ value }}</p>
+                  <p>{{ value }}</p>
                 </template>
               </q-card-section>
             </q-card>
@@ -109,7 +117,7 @@
             option-label="DisplayMessage"
             label="Select a reason to report"
             emit-value
-            map-otions
+            map-options
             filled
             dense
             color="warning"
@@ -118,7 +126,7 @@
         <q-card-section>
           <q-input
             v-model="flagRequestDto.notes"
-            label="Additional information about your report"
+            label="Additional info about your report"
             filled
             type="textarea"
             color="warning"
@@ -127,6 +135,51 @@
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
           <q-btn filled label="Submit" color="warning" @click="submitFlag()" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+    <q-dialog v-model="collectionDialog">
+      <q-card>
+        <q-card-section>
+          <div v-if="activeCollections.length">
+            Currently in:
+            <template v-for="item in activeCollections">
+              <q-chip outline color="info" icon="clear" @click="removeCollection(item.id)">{{ item.Name  }}</q-chip>
+            </template>
+            <q-separator />
+          </div>
+          <p class="text-caption" v-if="userCollections.length">Choose a collection to save this score to or create a new collection.</p>
+          <span v-else>Create a new collection to add this score to.</span>
+          <template v-if="userCollections.length">
+            <h6 class="text-info">Add to...</h6>
+            <q-select
+              v-model="collectionId"
+              :options="userCollections"
+              option-value="id"
+              option-label="Name"
+              label="Select a collection"
+              emit-value
+              map-options
+              filled
+              color="info"
+            />
+            <br />
+          </template>
+          <h6 class="text-info">
+            <span v-if="store.user?.collections.length && userCollections.length">Or&nbsp;</span>Make a New Collection
+          </h6>
+          <q-input
+            v-model="newCollectionName"
+            label="New Collection Name"
+            maxlength="50"
+            filled
+            color="info"
+          />
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn color="positive" align="right" icon="add" @click="addCollection()">
+            <span v-if="!store.user?.collections.length">&nbsp;Create and</span>&nbsp;Add
+          </q-btn>
         </q-card-actions>
       </q-card>
     </q-dialog>
@@ -141,7 +194,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { ResourceDetailResponseDto, KlirosApi, UpdateResourceRequestDto, JsonValue, CreateFlagReportRequestDto, FlagReportReasonsResponseDto } from "@/types/api-client";
+import { ResourceDetailResponseDto, KlirosApi, UpdateResourceRequestDto, JsonValue, CreateFlagReportRequestDto, FlagReportReasonsResponseDto, ResourceCollectionRequestDto, ProfileCollectionDto } from "@/types/api-client";
 import { store } from "@/helpers/store";
 import { PdfViewer } from "vue-pdfz";
 import "vue-pdfz/style.css";
@@ -179,13 +232,25 @@ const flagRequestDto: CreateFlagReportRequestDto = reactive({
   reason: "",
   notes: ""
 });
+const collectionDialog = ref<boolean>(false);
+const newCollectionName = ref<string>("");
+const collectionId = ref<number>();
+const activeCollections = computed(() => {
+  if (store.user?.collections)
+    return store.user.collections.filter(i => i.items.filter(e => e.id==detail.value?.resource.id).length);
+  else return [];
+});
+const userCollections = computed(() => {
+  if (store.user?.collections)
+    return store.user.collections.filter(i => i.items.filter(e => e.id==detail.value?.resource.id).length == 0);
+  else return [];
+});
 
 async function promptDelete() {
   $q.dialog({
     title: "Confirm delete?",
     message: "Are you sure you want to remove this score from the library? Files and saved relationships will remain.",
-    cancel: true,
-    persistent: true
+    cancel: true
   }).onOk(deleteRec);
 }
 
@@ -248,20 +313,70 @@ async function submitFlag() {
       $q.notify({ type: "positive", message: "Report submitted successfully." });
       flagDialog.value = false;
     } catch (error) {
-      console.log(error)
       $q.notify({ type: "negative", message: error instanceof Error ? error.message : "Failed to submit report." });
     }
   else
     $q.notify({ type: "warning", message: "Please select a reason for reporting." });
 }
 
+async function setupCollections() {
+  collectionDialog.value = true;
+}
+
+async function addCollection() {
+  if (newCollectionName.value && detail.value) {
+    let req: ResourceCollectionRequestDto = {
+      new_collection_name: newCollectionName.value,
+      action: "add"
+    };
+    let resp = await api.saveResourceCollection(detail.value?.resource.id, req);
+    if (resp.added && resp.changed && resp.collection == newCollectionName.value) {
+      $q.notify({type: "success", message: `Score added to ${resp.collection}`});
+      newCollectionName.value = "";
+      collectionDialog.value = false;
+
+    }
+    else
+      $q.notify({type: "negative", message: "Failed to save."});
+  }
+  else if (collectionId.value && detail.value) {
+    let req: ResourceCollectionRequestDto = {
+      collection_id: collectionId.value,
+      action: "add"
+    };
+    let resp = await api.saveResourceCollection(detail.value?.resource.id, req);
+    // Keep the state correct
+    if (resp.added && resp.changed) {
+      store.user?.collections.find(i => i.id == resp.collection_id)?.items.push({
+        ...detail.value.resource,
+        metadata: detail.value.metadata
+      });
+      collectionId.value = undefined;
+    }
+
+  }
+}
+
+async function removeCollection(id: number) {
+  if (detail.value?.resource.id) {
+    let resp = await api.removeCollectionItem(id, detail.value.resource.id);
+    if (resp.removed && store.user?.collections)
+      for(let col of store.user.collections) {
+        if (col.id == id) {
+          let i = col.items.findIndex(obj => obj.id == resp.resource_id);
+          col.items.splice(i, 1);
+        }
+      }
+  }
+}
+
 onMounted(async() => {
   try {
-    console.log(store.user);
     detail.value = await api.getResource(Number(scoreId));
     english.value = detail.value.metadata?.["English Title"] === undefined;
     title.value = detail.value.metadata?.["English Title"] || detail.value.resource.title || "Untitled";
     attribution.value = detail.value.metadata?.["Composer"] || detail.value.metadata?.["Arranger"] || "Unknown";
+
     // Show date in prettier form
     let joinDate = new Date(detail.value.uploader.JoinedAt);
     detail.value.uploader.JoinedAt = `${joinDate.getMonth()+1}/${joinDate.getFullYear()}`;

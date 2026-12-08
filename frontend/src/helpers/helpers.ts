@@ -102,3 +102,14 @@ export function getPentecostRange(year: number = new Date().getFullYear()) {
 export function dateStripYear(date: Date): string {
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
+
+/**
+ *
+ * @param val Number to check
+ * @param plus Max number to check against
+ * @param minus Smallest number to check against
+ * @returns boolean is between plus and minus
+ */
+export function inRange(val: number, plus: number, minus: number) {
+  return val > minus && val < plus;
+}
