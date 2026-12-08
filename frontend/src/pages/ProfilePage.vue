@@ -37,7 +37,10 @@
         <h6>Collections</h6>
         <q-card v-for="collection of (user as ProfileResponseDto).collections" class="q-mb-md">
           <q-card-actions class="row items-center justify-between no-wrap">
-            <h6 class="q-mt-none">{{collection.Name}}</h6>
+            <span class="">
+              <h6 class="q-mt-none">{{collection.Name}}</h6>
+              <span class="text-caption text-italic">{{ collection.items.length }}&nbsp;scores</span>
+            </span>
             <q-btn icon="delete" color="negative" right class="text-body2 q-ma-xs" @click="promptDelete(collection.id)">&nbsp;Delete</q-btn>
           </q-card-actions>
           <q-separator />
