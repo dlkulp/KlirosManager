@@ -29,9 +29,10 @@
           </span>
         </q-card>
       </section>
-      <template v-if="currIsLogged && (user as ProfileResponseDto).favorites.length">
-        <h6>Favorites:</h6>
-        <ScoreGrid :score-arr="(user as ProfileResponseDto).favorites"></ScoreGrid>
+      <template v-if="currIsLogged && (user as ProfileResponseDto).favorites">
+        <h6>Starred:</h6>
+        <ScoreGrid v-if="(user as ProfileResponseDto).favorites.length" :score-arr="(user as ProfileResponseDto).favorites"></ScoreGrid>
+        <div v-else class="q-mb-md">None yet! View a score and star it to see it here.</div>
       </template>
       <div v-if="(user as ProfileResponseDto).collections">
         <h6>Collections</h6>
@@ -90,14 +91,18 @@ const favoriteCount = computed(() => {
   return profile && "favorites" in profile ? profile.favorites.length : undefined;
 });
 const currIsLogged = computed(() => {
-  return store.user && store.user.user.UserID === Number(userId);
+  return store.isLoggedIn;
 });
 const collectionDelId = ref<number>();
 
 async function getUser(logged: boolean) {
-  if (logged) {
+  console.log(`getUser - logged: ${logged}, currIsLogged: ${currIsLogged.value}`);
+  if (logged && Number(userId) == store.user?.user.UserID) {
     // This refreshes the info to make sure we have any updates (favorites, collections, etc.)
     store.user = await api.getProfile();
+    // Fixes errors that favorites doesn't exist (api doesn't return favorites[] at all if there are none)
+    if (!store.user.favorites)
+      store.user.favorites = [];
     user.value = store.user;
   }
   else
