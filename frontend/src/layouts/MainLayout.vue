@@ -11,7 +11,7 @@
           @click="toggleLeftDrawer"
         />
 
-        <q-toolbar-title> Kliros Manager </q-toolbar-title>
+        <q-toolbar-title> Open Kliros </q-toolbar-title>
 
         <q-btn v-if="!store.user" outline color="white" icon="login" v-on:click="login()">&nbsp;&nbsp;Login</q-btn>
         <span v-else>
