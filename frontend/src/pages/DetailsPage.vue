@@ -335,6 +335,18 @@ async function addCollection() {
       newCollectionName.value = "";
       collectionDialog.value = false;
 
+      // Keep state correct
+      store.user?.collections.push({
+        CreationDate: new Date().toString(),
+        Name: resp.collection,
+        Public: false,
+        UserId: store.user.user.UserID,
+        id: resp.collection_id,
+        items: [{
+          ...detail.value.resource,
+          metadata: detail.value.metadata
+        }]
+      });
     }
     else
       $q.notify({type: "negative", message: "Failed to save."});
@@ -345,6 +357,7 @@ async function addCollection() {
       action: "add"
     };
     let resp = await api.saveResourceCollection(detail.value?.resource.id, req);
+
     // Keep the state correct
     if (resp.added && resp.changed) {
       store.user?.collections.find(i => i.id == resp.collection_id)?.items.push({

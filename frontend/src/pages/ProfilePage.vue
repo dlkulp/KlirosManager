@@ -96,7 +96,6 @@ const currIsLogged = computed(() => {
 const collectionDelId = ref<number>();
 
 async function getUser(logged: boolean) {
-  console.log(`getUser - logged: ${logged}, currIsLogged: ${currIsLogged.value}`);
   if (logged && Number(userId) == store.user?.user.UserID) {
     // This refreshes the info to make sure we have any updates (favorites, collections, etc.)
     store.user = await api.getProfile();
@@ -132,12 +131,12 @@ async function deleteCollection() {
         let delCol = store.user?.collections.splice(id, 1)[0];
         if (delCol) {
           $q.notify({ type: "positive", message: `Collection ${delCol.Name} deleted.`});
-          return;
         }
       }
     }
+    else $q.notify({ type: "negative", message: "Failed to delete collection." });
   }
-  $q.notify({ type: "negative", message: "Failed to delete collection." });
+  else $q.notify({ type: "negative", message: "Failed to delete collection." });
 }
 
 onMounted(() => {
