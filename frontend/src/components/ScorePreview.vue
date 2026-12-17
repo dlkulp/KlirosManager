@@ -1,5 +1,5 @@
 <template>
-  <q-btn flat class="item q-pt-sm q-pb-md" :to="score.detail_url">
+  <q-btn flat class="item q-pt-sm q-pb-md" :width="large ? '390px' : 'unset'" :to="score.detail_url">
     <q-card>
       <q-card-section>
         <img
@@ -8,8 +8,8 @@
           sizes="(max-width: 600px) 45vw, (max-width: 900px) 30vw, 300px"
           alt="Score thumbnail"
           loading="lazy"
-          width="232"
-          height="300" />
+          :width="large ? 350 : 232"
+           />
       </q-card-section>
       <q-card-section class="title-section column justify-center">
         <div class="text-center">{{ score.title || score.OriginalName || "Untitled" }}</div>
@@ -22,8 +22,8 @@
 <style lang="scss">
 .item {
   text-transform: none;
-  width: 300px;
-  height: 445px;
+  padding: 5px;
+  margin: 5px 2.5px;
 }
 .title-section {
   padding-top: 0px;
@@ -45,9 +45,12 @@ import { MetadataDto, ResourceWithMetadataDto } from '@/types/api-client';
 
 export interface ScorePreviewProps {
   score: ResourceWithMetadataDto;
+  large?: boolean;
 }
 
-defineProps<ScorePreviewProps>();
+withDefaults(defineProps<ScorePreviewProps>(), {
+  large: false
+});
 
 function getAttribution(metaData: MetadataDto) {
   if (metaData?.Composer)

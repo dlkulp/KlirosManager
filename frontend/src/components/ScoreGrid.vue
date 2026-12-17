@@ -2,7 +2,7 @@
   <div :class="`all-works fit row wrap justify-${justify} items-start content-start`">
     <template v-for="(score, index) in scoreArr"
       :key="`${score.title}-${index}`">
-        <score-preview :score="score"/>
+        <score-preview :large="largeItems" :score="score"/>
     </template>
   </div>
 </template>
@@ -14,9 +14,11 @@ import ScorePreview from "@/components/ScorePreview.vue";
 export interface ScoreGridProps {
   scoreArr: ResourceWithMetadataDto[];
   justify?: string;
+  largeItems?: boolean;
 }
 
 withDefaults(defineProps<ScoreGridProps>(), {
-  justify: "start"
+  justify: "start",
+  largeItems: false
 });
 </script>

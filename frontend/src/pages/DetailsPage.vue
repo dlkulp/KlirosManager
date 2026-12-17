@@ -353,7 +353,6 @@ async function addCollection() {
       });
       collectionId.value = undefined;
     }
-
   }
 }
 
@@ -361,7 +360,7 @@ async function removeCollection(id: number) {
   if (detail.value?.resource.id) {
     let resp = await api.removeCollectionItem(id, detail.value.resource.id);
     if (resp.removed && store.user?.collections)
-      for(let col of store.user.collections) {
+      for (let col of store.user.collections) {
         if (col.id == id) {
           let i = col.items.findIndex(obj => obj.id == resp.resource_id);
           col.items.splice(i, 1);
