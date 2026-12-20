@@ -51,7 +51,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if isinstance(origin, str) and origin.strip() and origin.strip() != "*"
     }
 
-    data_manager = DataManager(app.config["DATABASE_PATH"])
+    data_manager = DataManager(
+        app.config["DATABASE_PATH"], initial_admin_email=settings.get("initial_admin_email"),
+    )
     file_processing = FileProcessing()
     app.extensions["settings_manager"] = settings
     app.extensions["data_manager"] = data_manager
@@ -140,7 +142,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         return jsonify({"logged_in": False, "user": None})
 
     @app.patch("/api/admin/users/<int:user_id>/type")
-    def api_update_user_type(user_id: int):
+    @app.patch("/api/admin/users/<email>/type")
+    def api_update_user_type(user_id: int | None = None, email: str | None = None):
         if not is_logged_in():
             return jsonify({"error": "Log in to manage user types."}), 401
         if not is_admin():
@@ -151,6 +154,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         user_type = payload.get("user_type")
         if not isinstance(user_type, str) or user_type not in {"regular", "moderator"}:
             return jsonify({"error": "UserType must be regular or moderator."}), 400
+        if user_id is None:
+            target = data_manager.get_user_by_email(email) if email else None
+            if target is None:
+                return jsonify({"error": "User not found."}), 404
+            user_id = target["UserID"]
         try:
             user = data_manager.update_user_type(user_id, user_type)
         except ValueError as error:
@@ -321,16 +329,21 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     @app.get("/api/profile")
     @app.get("/api/profile/<int:user_id>")
-    def profile_data(user_id: int | None = None):
+    @app.get("/api/profile/<email>")
+    def profile_data(user_id: int | None = None, email: str | None = None):
         logged_in = is_logged_in()
-        if user_id is None:
+        if email is not None:
+            user = data_manager.get_user_by_email(email)
+        elif user_id is not None:
+            user = data_manager.get_user(user_id)
+        else:
             current_user_id = session.get("user_id")
             if not logged_in or not isinstance(current_user_id, int):
                 return jsonify({"error": "Log in to view your profile."}), 401
-            user_id = current_user_id
-        user = data_manager.get_user(user_id)
+            user = data_manager.get_user(current_user_id)
         if user is None:
             return jsonify({"error": "User not found."}), 404
+        user_id = user["UserID"]
         is_owner = logged_in and user_id == session["user_id"]
         viewer_id = session["user_id"] if logged_in else None
         resources = {
@@ -754,7 +767,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                             "reference_image": closest_reference,
                         })
                 near_duplicates = FileProcessing._find_matches(
-                    visual_hash, live_resources, candidate_path, settings.get("max_hamming_distance"),
+                    visual_hash, live_resources, candidate_path, settings.get("duplicate_max_hamming_distance"),
                 )
                 if near_duplicates:
                     moderation_flags.append({
@@ -767,7 +780,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     candidate_image,
                     visible_resources,
                     data_manager.metadata_definitions(),
-                    settings.get("max_hamming_distance"),
+                    settings.get("duplicate_max_hamming_distance"),
                     candidate_path,
                     render_error,
                     visual_hash,
@@ -878,7 +891,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         matches = FileProcessing.rank_similar_resources(
             resource,
             data_manager.resources_visible_to(session["user_id"]),
-            settings.get("max_hamming_distance"),
+            settings.get("duplicate_max_hamming_distance"),
         )
         for match in matches:
             match["detail_url"] = url_for("library_detail", resource_id=match["resource_id"])

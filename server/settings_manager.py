@@ -11,10 +11,11 @@ from typing import Any
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "storage_folder": "uploads",
-    "max_hamming_distance": 10,
+    "duplicate_max_hamming_distance": 10,
     "invalid_hamming_distance": 50,
     "reference_image_path": "references",
     "extract_pdf_text": False,
+    "initial_admin_email": None,
     "cors_allowed_origins": [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
@@ -41,9 +42,9 @@ class SettingsManager:
         self._validate()
 
     def _validate(self) -> None:
-        threshold = self._settings["max_hamming_distance"]
+        threshold = self._settings["duplicate_max_hamming_distance"]
         if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 0:
-            raise ValueError("max_hamming_distance must be a non-negative integer.")
+            raise ValueError("duplicate_max_hamming_distance must be a non-negative integer.")
         invalid_threshold = self._settings["invalid_hamming_distance"]
         if (
             isinstance(invalid_threshold, bool)
@@ -56,6 +57,16 @@ class SettingsManager:
             raise ValueError("reference_image_path must be a non-empty path.")
         if not isinstance(self._settings["extract_pdf_text"], bool):
             raise ValueError("extract_pdf_text must be a boolean.")
+        email = self._settings["initial_admin_email"]
+        if email is not None:
+            if not isinstance(email, str):
+                raise ValueError("initial_admin_email must be an email address or null.")
+            address = email.strip()
+            local, separator, domain = address.partition("@")
+            if not (local and separator and domain) or "@" in domain or len(address) > 255 or any(
+                char.isspace() for char in address
+            ):
+                raise ValueError("initial_admin_email must be an email address or null.")
         if not isinstance(self._settings["storage_folder"], str) or not self._settings["storage_folder"].strip():
             raise ValueError("storage_folder must be a non-empty path.")
         cors_origins = self._settings["cors_allowed_origins"]

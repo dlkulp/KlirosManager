@@ -231,17 +231,21 @@ def _now() -> str:
 class DataManager:
     """Persists schema definitions and table rows in one atomic JSON file."""
 
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, initial_admin_email: str | None = None):
         self.path = Path(path).resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        if not self.path.exists():
-            self._write(self._empty_database())
-        else:
-            self._read()
+        new_database = not self.path.exists()
+        database = (
+            self._empty_database(seed_demo_users=initial_admin_email is None)
+            if new_database else self._read()
+        )
+        admin_changed = initial_admin_email is not None and self._initialize_admin(database, initial_admin_email)
+        if new_database or admin_changed:
+            self._write(database)
 
     @staticmethod
-    def _empty_database() -> dict[str, Any]:
+    def _empty_database(*, seed_demo_users: bool) -> dict[str, Any]:
         tables = {
             name: {"columns": copy.deepcopy(columns), "rows": []}
             for name, columns in TABLE_COLUMNS.items()
@@ -251,32 +255,32 @@ class DataManager:
             "tables": tables,
             "next_ids": {name: 1 for name in TABLE_COLUMNS},
         }
-        joined_at = datetime.now().replace(microsecond=0).isoformat(sep=" ")
-        owner = {
-            "UserID": 1,
-            "Name": "Local Admin",
-            "Email": "admin@kliros.invalid",
-            "JoinedAt": joined_at,
-            "UserType": "admin",
-        }
-        database["tables"]["user"]["rows"].extend([
-            owner,
-            {
-                "UserID": 2,
-                "Name": "Local Moderator",
-                "Email": "mod@kliros.invalid",
-                "JoinedAt": joined_at,
-                "UserType": "moderator",
-            },
-            {
-                "UserID": 3,
-                "Name": "Local User",
-                "Email": "user@kliros.invalid",
-                "JoinedAt": joined_at,
-                "UserType": "regular",
-            },
-        ])
-        database["next_ids"]["user"] = 4
+        if seed_demo_users:
+            joined_at = _now()
+            database["tables"]["user"]["rows"].extend([
+                {
+                    "UserID": 1,
+                    "Name": "Local Admin",
+                    "Email": "admin@kliros.invalid",
+                    "JoinedAt": joined_at,
+                    "UserType": "admin",
+                },
+                {
+                    "UserID": 2,
+                    "Name": "Local Moderator",
+                    "Email": "mod@kliros.invalid",
+                    "JoinedAt": joined_at,
+                    "UserType": "moderator",
+                },
+                {
+                    "UserID": 3,
+                    "Name": "Local User",
+                    "Email": "user@kliros.invalid",
+                    "JoinedAt": joined_at,
+                    "UserType": "regular",
+                },
+            ])
+            database["next_ids"]["user"] = 4
         for row_id, metadata in enumerate(METADATA_SEED, start=1):
             database["tables"]["metadata"]["rows"].append({"id": row_id, **copy.deepcopy(metadata)})
         database["next_ids"]["metadata"] = len(METADATA_SEED) + 1
@@ -997,13 +1001,38 @@ class DataManager:
         return next((row for row in self.rows("user") if row["UserID"] == user_id), None)
 
     def get_user_by_email(self, email: str) -> dict[str, Any] | None:
+        return self._find_user_by_email(self.rows("user"), email)
+
+    @staticmethod
+    def _find_user_by_email(rows: list[dict[str, Any]], email: str) -> dict[str, Any] | None:
         normalized_email = email.strip().casefold() if isinstance(email, str) else ""
         if not normalized_email:
             return None
         return next((
-            row for row in self.rows("user")
+            row for row in rows
             if isinstance(row.get("Email"), str) and row["Email"].strip().casefold() == normalized_email
         ), None)
+
+    @classmethod
+    def _initialize_admin(cls, database: dict[str, Any], email: str) -> bool:
+        users = database["tables"]["user"]["rows"]
+        if not users:
+            user_id = database["next_ids"]["user"]
+            users.append({
+                "UserID": user_id,
+                "Name": "Local Admin",
+                "Email": email.strip(),
+                "JoinedAt": _now(),
+                "UserType": "admin",
+            })
+            database["next_ids"]["user"] = user_id + 1
+            return True
+
+        user = cls._find_user_by_email(users, email)
+        if user is None or user["UserType"] == "admin":
+            return False
+        user["UserType"] = "admin"
+        return True
 
     def update_user_name(self, user_id: int, name: str) -> dict[str, Any] | None:
         normalized_name = name.strip() if isinstance(name, str) else ""

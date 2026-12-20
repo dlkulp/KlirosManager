@@ -72,7 +72,7 @@ class FileProcessing:
         storage_folder: str | Path,
         previous_resources: list[dict[str, Any]],
         metadata_definitions: list[dict[str, Any]],
-        max_hamming_distance: int,
+        duplicate_max_hamming_distance: int,
         extract_pdf_text: bool = False,
     ) -> dict[str, Any]:
         stored_path = Path(storage_folder).resolve() / Path(stored_filename).name
@@ -82,7 +82,7 @@ class FileProcessing:
             image,
             previous_resources,
             metadata_definitions,
-            max_hamming_distance,
+            duplicate_max_hamming_distance,
             stored_path,
             render_error,
             visual_hash,
@@ -94,7 +94,7 @@ class FileProcessing:
         image,
         previous_resources: list[dict[str, Any]],
         metadata_definitions: list[dict[str, Any]],
-        max_hamming_distance: int,
+        duplicate_max_hamming_distance: int,
         stored_path: Path,
         render_error: str | None = None,
         visual_hash: str | None = None,
@@ -121,7 +121,7 @@ class FileProcessing:
         if ocr["status"] != "success" and ocr.get("message"):
             errors.append(ocr["message"])
 
-        matches = self._find_matches(visual_hash, previous_resources, stored_path, max_hamming_distance)
+        matches = self._find_matches(visual_hash, previous_resources, stored_path, duplicate_max_hamming_distance)
         inferred_metadata = self._infer_metadata(ocr["text"], metadata_definitions)
         status = "success" if visual_hash is not None and ocr["status"] == "success" else "partial"
         return {
@@ -300,7 +300,7 @@ class FileProcessing:
     def rank_similar_resources(
         resource: dict[str, Any],
         resources: list[dict[str, Any]],
-        max_hamming_distance: int,
+        duplicate_max_hamming_distance: int,
     ) -> list[dict[str, Any]]:
         def metadata_value(row: dict[str, Any], name: str) -> str:
             value = (row.get("MetaData") or {}).get(name)
@@ -343,7 +343,7 @@ class FileProcessing:
                     hamming_distance = None
 
             reasonable = (
-                (hamming_distance is not None and hamming_distance <= max_hamming_distance)
+                (hamming_distance is not None and hamming_distance <= duplicate_max_hamming_distance)
                 or (title_similarity is not None and title_similarity >= 0.72)
                 or (
                     title_similarity is not None

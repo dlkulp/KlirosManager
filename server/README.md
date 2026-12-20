@@ -46,14 +46,17 @@ The first app start creates `settings.json` and a schema-shaped `db.json` in thi
 ```json
 {
   "storage_folder": "uploads",
-  "max_hamming_distance": 10,
+  "duplicate_max_hamming_distance": 10,
   "invalid_hamming_distance": 50,
   "reference_image_path": "references",
-  "extract_pdf_text": false
+  "extract_pdf_text": false,
+  "initial_admin_email": null
 }
 ```
 
 Relative paths resolve from this project directory; absolute paths are also accepted. `reference_image_path` points to a folder of sheet-music examples. An upload whose dHash is farther than the 0–64 `invalid_hamming_distance` threshold from every supported image or PDF in that folder is still saved, with a `not_sheet_music` moderation flag; set the value to -1 to skip the check. Reference hashes are cached in memory until a file is added, removed, or changed. `extract_pdf_text` enables PDF page-text extraction before OCR; when false, PDFs go directly to Tesseract. Additional settings can be stored in the same JSON object. A new database seeds the SQL-defined metadata options and three demo accounts with `JoinedAt`: `Local Admin` (`admin@kliros.invalid`, admin), `Local Moderator` (`mod@kliros.invalid`, moderator) and `Local User` (`user@kliros.invalid`, regular). “Log in (demo)” asks for an email address and signs in as the matching user (case-insensitive, no password); logout clears the session. This demo session is not a security boundary.
+
+Set `initial_admin_email` to an email address before startup to create a single administrator instead of seeding demo accounts on a fresh database. If the database already exists but has no users, startup creates the administrator there too. If the database has users, startup promotes the matching account (ignoring case and surrounding whitespace); if no account matches, nothing changes. Other accounts and roles are left alone. With `null` or the setting omitted, the default demo seeding behavior is unchanged. The configured admin still uses passwordless demo login; do not expose it as production authentication.
 
 `db.json` and each settings update use atomic file replacement. This store is intended for one local Flask process, not concurrent writers or multiple app instances. Back up `db.json` and the upload folder together if the local library matters.
 
@@ -67,9 +70,11 @@ Import, metadata updates, favorites, collections, and deletes are API operations
 
 Resource visibility follows `Status`. Search, facets and latest show only approved scores. Detail, file and download routes also allow the uploader to open their unmoderated uploads, and allow moderators and admins to open any score except replaced ones; replaced scores redirect (301) to their replacement. Uploads by moderators and admins are approved immediately; others start unmoderated. Moderators and admins review the queue at `/moderation`, backed by `/api/moderation/*` (queue, rejection reasons, approve, reject, replace, link to a work), and manage works and aliases through `/api/works`. See [Resource Status and Visibility](.specs/api-reference.md#resource-status-and-visibility), [Moderation](.specs/api-reference.md#moderation) and [Works](.specs/api-reference.md#works) for details.
 
-Users have a `UserType` of `regular`, `moderator`, or `admin`. New users default to `regular`; the seeded `Local Admin` is `admin`. An admin can switch a non-admin user between regular and moderator with `PATCH /api/admin/users/<id>/type` and a JSON body such as `{"user_type":"moderator"}`. The endpoint cannot grant admin or demote an admin.
+Users have a `UserType` of `regular`, `moderator`, or `admin`. New users default to `regular`; the seeded `Local Admin` is `admin`. An admin can switch a non-admin user between regular and moderator with `PATCH /api/admin/users/<id>/type` or `PATCH /api/admin/users/<email>/type` and a JSON body such as `{"user_type":"moderator"}`. Email lookup is case-insensitive. Neither route can grant admin or demote an admin.
 
 `GET /library/<id>/download` lets any visitor download the original document. The sanitized attachment name uses the work title, optional tone, and composer, arranger, tradition, or `Unknown`, and preserves the original extension. Each download increments the resource's download count.
+
+`GET /api/profile/<email>` looks up the same profile as `GET /api/profile/<id>` using a case-insensitive email address. The browser page still uses `/profile/<id>`.
 
 Signed-in users can visit `/profile` to see their name, join date, uploads, favorites, and owned collections. `GET /api/profile` includes full score-card data in `uploads`, `favorites`, and each collection's `items`; it returns 401 for guests. Anyone can visit `/profile/<id>` to see another user's name, join date, and approved uploads; the score detail page links the uploader name there. The owner's own profile also lists unmoderated, rejected and replaced uploads, each with a `status_message`. `GET /api/profile/<id>` is also available to guests, but omits email, favorites, and collections unless the signed-in user owns the requested profile. `DELETE /api/library/<id>/favorite` removes the signed-in user's favorite without toggling it back on when repeated. From the profile users can unfavorite scores, rename or delete a collection, and remove individual items. All score lists share a vanilla JavaScript card renderer in `static/site.js`, with no frontend build step. Collection management follows ownership regardless of the `Public` flag; cross-user collection visibility and subscriptions are future features.
 

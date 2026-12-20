@@ -41,6 +41,35 @@ class UploadRouteTests(unittest.TestCase):
     def login_demo(self):
         return self.client.post("/login", json={"email": "admin@kliros.invalid"})
 
+    def test_initial_admin_email_creates_only_one_user_on_fresh_and_empty_databases(self):
+        self.app.extensions["settings_manager"].set("initial_admin_email", "  owner@example.test  ")
+        for database_path, expected_id in ((self.root / "fresh.json", 1), (self.root / "db.json", 4)):
+            with self.subTest(database_path=database_path):
+                if database_path.exists():
+                    database = json.loads(database_path.read_text(encoding="utf-8"))
+                    database["tables"]["user"]["rows"].clear()
+                    database_path.write_text(json.dumps(database), encoding="utf-8")
+                app = create_app({**self.app.config, "DATABASE_PATH": database_path})
+                manager = app.extensions["data_manager"]
+                users = manager.rows("user")
+                self.assertEqual(len(users), 1)
+                self.assertEqual(users[0]["Email"], "owner@example.test")
+                self.assertEqual(users[0]["UserID"], expected_id)
+                self.assertEqual(users[0]["UserType"], "admin")
+                self.assertEqual(create_app(app.config).extensions["data_manager"].rows("user"), users)
+
+    def test_initial_admin_email_promotes_matching_account_without_adding_users(self):
+        manager = self.app.extensions["data_manager"]
+        settings = self.app.extensions["settings_manager"]
+        original = manager.rows("user")
+        settings.set("initial_admin_email", "missing@example.test")
+        create_app(self.app.config)
+        self.assertEqual(manager.rows("user"), original)
+
+        settings.set("initial_admin_email", "  USER@KLIROS.INVALID  ")
+        create_app(self.app.config)
+        self.assertEqual(manager.rows("user"), [*original[:2], {**original[2], "UserType": "admin"}])
+
     def test_flag_reports_allow_anonymous_and_session_users_without_identity_spoofing(self):
         manager = self.app.extensions["data_manager"]
         resource = manager.insert_resource({"Status": "approved", "OriginalName": "score.pdf", "UserID": 1})
@@ -289,6 +318,23 @@ class UploadRouteTests(unittest.TestCase):
         forbidden = self.client.patch(endpoint, json={"user_type": "moderator"})
         self.assertEqual(forbidden.status_code, 403)
         self.assertEqual(self.app.extensions["data_manager"].get_user(3)["UserType"], "regular")
+
+    def test_admin_can_update_user_type_by_email(self):
+        endpoint = "/api/admin/users/USER@Kliros.Invalid/type"
+        missing = "/api/admin/users/nobody@kliros.invalid/type"
+        payload = {"user_type": "moderator"}
+
+        self.assertEqual(self.client.patch(missing, json=payload).status_code, 401)
+        self.login_demo()
+        self.assertEqual(self.client.patch(missing, json=payload).status_code, 404)
+        response = self.client.patch(endpoint, json=payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"user_id": 3, "user_type": "moderator"})
+        self.assertEqual(self.app.extensions["data_manager"].get_user(3)["UserType"], "moderator")
+
+        with self.client.session_transaction() as session_data:
+            session_data["user_id"] = 3
+        self.assertEqual(self.client.patch(missing, json=payload).status_code, 403)
 
     def test_session_cookie_sets_configured_samesite_and_secure_flags(self):
         local_cookie = self.client.post("/api/login", json={"email": "admin@kliros.invalid"}).headers["Set-Cookie"]
@@ -777,6 +823,7 @@ class UploadRouteTests(unittest.TestCase):
                     key: other_user[key] for key in ("UserID", "Name", "JoinedAt", "UserType")
                 })
                 self.assertEqual(payload["initials"], "OU")
+                self.assertEqual(self.client.get("/api/profile/OTHER@example.test").get_json(), payload)
                 self.assertEqual([work["id"] for work in payload["uploads"]], [resource["id"]])
                 self.assertEqual(self.client.get("/api/profile/9999").status_code, 404)
                 if viewer_id != 1:
@@ -795,6 +842,8 @@ class UploadRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
         self.assertEqual(payload, self.client.get("/api/profile").get_json())
+        self.assertEqual(payload, self.client.get("/api/profile/admin@kliros.invalid").get_json())
+        self.assertEqual(self.client.get("/api/profile/missing@kliros.invalid").status_code, 404)
         self.assertEqual(payload["user"]["Email"], "admin@kliros.invalid")
         self.assertEqual([work["id"] for work in payload["favorites"]], [resource["id"]])
         self.assertEqual([item["id"] for item in payload["collections"]], [collection["id"]])
@@ -1741,7 +1790,7 @@ class FileProcessingTests(unittest.TestCase):
             },
         ]
 
-        matches = FileProcessing.rank_similar_resources(resource, candidates, max_hamming_distance=2)
+        matches = FileProcessing.rank_similar_resources(resource, candidates, duplicate_max_hamming_distance=2)
 
         self.assertEqual([match["resource_id"] for match in matches], [1, 2])
         self.assertEqual(matches[0]["hamming_distance"], 1)

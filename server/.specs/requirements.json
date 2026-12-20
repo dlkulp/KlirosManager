@@ -57,7 +57,7 @@
         "description": "Local folder where GUID-named uploaded score files are saved."
       },
       {
-        "name": "max_hamming_distance",
+        "name": "duplicate_max_hamming_distance",
         "description": "Maximum pHash Hamming distance for considering an existing score a possible match."
       }
     ],

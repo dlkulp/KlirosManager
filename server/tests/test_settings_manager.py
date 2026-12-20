@@ -17,7 +17,7 @@ class SettingsManagerTests(unittest.TestCase):
         settings = SettingsManager(self.settings_path, project_root=self.root)
 
         self.assertEqual(settings.get("storage_folder"), "uploads")
-        self.assertEqual(settings.get("max_hamming_distance"), 10)
+        self.assertEqual(settings.get("duplicate_max_hamming_distance"), 10)
         self.assertEqual(settings.get("invalid_hamming_distance"), 50)
         self.assertFalse(settings.get("extract_pdf_text"))
         self.assertEqual(settings.get("cors_allowed_origins"), [
@@ -25,7 +25,7 @@ class SettingsManagerTests(unittest.TestCase):
             "http://127.0.0.1:5173",
         ])
         self.assertEqual(settings.reference_image_path(), (self.root / "references").resolve())
-        settings.set("max_hamming_distance", 3)
+        settings.set("duplicate_max_hamming_distance", 3)
         settings.set("invalid_hamming_distance", 25)
         settings.set("reference_image_path", "reference.png")
         settings.set("extract_pdf_text", True)
@@ -33,7 +33,7 @@ class SettingsManagerTests(unittest.TestCase):
         settings.set("future_option", {"enabled": True})
         reopened = SettingsManager(self.settings_path, project_root=self.root)
 
-        self.assertEqual(reopened.get("max_hamming_distance"), 3)
+        self.assertEqual(reopened.get("duplicate_max_hamming_distance"), 3)
         self.assertEqual(reopened.get("invalid_hamming_distance"), 25)
         self.assertEqual(reopened.reference_image_path(), (self.root / "reference.png").resolve())
         self.assertTrue(reopened.get("extract_pdf_text"))
@@ -43,7 +43,7 @@ class SettingsManagerTests(unittest.TestCase):
         self.assertEqual(json.loads(self.settings_path.read_text(encoding="utf-8"))["future_option"], {"enabled": True})
 
     def test_rejects_negative_hamming_threshold(self):
-        self.settings_path.write_text(json.dumps({"max_hamming_distance": -1}), encoding="utf-8")
+        self.settings_path.write_text(json.dumps({"duplicate_max_hamming_distance": -1}), encoding="utf-8")
 
         with self.assertRaisesRegex(ValueError, "non-negative"):
             SettingsManager(self.settings_path, project_root=self.root)
@@ -69,6 +69,13 @@ class SettingsManagerTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "extract_pdf_text"):
             SettingsManager(self.settings_path, project_root=self.root)
+
+    def test_initial_admin_email_rejects_malformed_addresses(self):
+        for value in ("", "admin", "@example.test", "admin@", "admin@@example.test", 42):
+            with self.subTest(value=value):
+                self.settings_path.write_text(json.dumps({"initial_admin_email": value}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "initial_admin_email"):
+                    SettingsManager(self.settings_path, project_root=self.root)
 
     def test_cors_origins_must_be_an_explicit_list_without_wildcards(self):
         for value in ("https://web.example.com", ["*"], ["https://web.example.com", " "]):

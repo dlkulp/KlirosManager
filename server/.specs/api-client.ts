@@ -376,21 +376,21 @@ export class KlirosApi {
     return this.json("/api/site/metadata", options);
   }
   getProfile(options?: ApiRequestOptions): Promise<ProfileResponseDto>;
-  getProfile(userId: number, options?: ApiRequestOptions): Promise<PublicProfileResponseDto | ProfileResponseDto>;
+  getProfile(userIdOrEmail: number | string, options?: ApiRequestOptions): Promise<PublicProfileResponseDto | ProfileResponseDto>;
   getProfile(
-    userIdOrOptions: number | ApiRequestOptions = {},
+    userOrOptions: number | string | ApiRequestOptions = {},
     options: ApiRequestOptions = {},
   ): Promise<PublicProfileResponseDto | ProfileResponseDto> {
-    if (typeof userIdOrOptions === "number") {
-      return this.json(`/api/profile/${userIdOrOptions}`, options);
+    if (typeof userOrOptions !== "object") {
+      return this.json(`/api/profile/${encodeURIComponent(userOrOptions)}`, options);
     }
-    return this.json("/api/profile", userIdOrOptions);
+    return this.json("/api/profile", userOrOptions);
   }
   updateProfile(request: UpdateProfileRequestDto, options: ApiRequestOptions = {}): Promise<UpdateProfileResponseDto> {
     return this.json("/api/profile", this.jsonBody(request, "PATCH", options));
   }
-  updateUserType(userId: number, request: UpdateUserTypeRequestDto, options: ApiRequestOptions = {}): Promise<UpdateUserTypeResponseDto> {
-    return this.json(`/api/admin/users/${userId}/type`, this.jsonBody(request, "PATCH", options));
+  updateUserType(userIdOrEmail: number | string, request: UpdateUserTypeRequestDto, options: ApiRequestOptions = {}): Promise<UpdateUserTypeResponseDto> {
+    return this.json(`/api/admin/users/${encodeURIComponent(userIdOrEmail)}/type`, this.jsonBody(request, "PATCH", options));
   }
   getFlagReportReasons(options: ApiRequestOptions = {}): Promise<FlagReportReasonsResponseDto> {
     return this.json("/api/flag-report-reasons", options);
