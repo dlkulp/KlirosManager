@@ -6,7 +6,7 @@ Reference for the current Flask PoC in `server/app.py`. The dependency-free Type
 
 - Base URL: the running app origin, by default `http://127.0.0.1:5000`. Paths below include `/api`; do not append `/api` to the client's `baseUrl`.
 - Responses are JSON except file, download, and thumbnail responses, which are binary.
-- Login is a demo session, not real identity-provider authentication: `POST /api/login` takes `{"email": "..."}` and signs in the user with that email (trimmed, case-insensitive) without a password. Non-JSON bodies and values without `@` return 400; unknown emails return 401. Seeded accounts are `admin@kliros.invalid` (admin), `mod@kliros.invalid` (moderator), and `user@kliros.invalid` (regular). Logout takes no request body.
+- Login is a demo session, not real identity-provider authentication: `POST /api/login` takes `{"email": "..."}` and signs in the user with that email (trimmed, case-insensitive) without a password. Non-JSON bodies and values without `@` return 400; unknown emails return 401. By default, fresh databases seed `admin@kliros.invalid` (admin), `mod@kliros.invalid` (moderator), and `user@kliros.invalid` (regular). Setting `initial_admin_email` replaces those demo accounts on fresh databases. Logout takes no request body.
 - Flask uses a session cookie, not a bearer token. The wrapper sends `credentials: "include"`; a native/mobile client must maintain an equivalent cookie jar through its fetch adapter.
 - `/api/*` allows credentialed CORS from the `cors_allowed_origins` array in `settings.json`; the default entries are `http://localhost:5173` and `http://127.0.0.1:5173`. The optional `CORS_ALLOWED_ORIGINS` environment variable overrides the array with a comma-separated list; Flask app config can also override it. Entries must be exact origins (scheme/host/port); wildcard values are ignored or rejected by settings validation. Allowed origins receive GET/POST/PUT/PATCH/DELETE/OPTIONS, `Content-Type`/`Authorization` request headers, exposed `Content-Disposition`/`ETag`/`Last-Modified`, and a 600-second preflight cache. Denied origins receive no allow-origin header. `OPTIONS` is handled by Flask's automatic route preflight. Restart Flask after changing settings.
 - The TypeScript client sends `credentials: "include"`; cross-origin browser clients must retain/send Flask's session cookie. Different localhost ports work with `SameSite=Lax`. For a cross-site HTTPS frontend, set `SESSION_COOKIE_SAMESITE=None` and `SESSION_COOKIE_SECURE=true`; third-party cookie blocking may still require same-site hosting or a reverse proxy.
@@ -28,6 +28,7 @@ Successful responses use HTTP 200 except flag-report, work, and alias creation, 
 | GET | `/api/search/facets` | No | None | `SearchFacetsResponseDto` |
 | GET | `/api/profile` | Yes | None | `ProfileResponseDto` |
 | GET | `/api/profile/{id}` | No | User ID | `PublicProfileResponseDto` or `ProfileResponseDto` for the signed-in owner |
+| GET | `/api/profile/{email}` | No | Email address | `PublicProfileResponseDto` or `ProfileResponseDto` for the signed-in owner |
 | PATCH | `/api/profile` | Yes | `UpdateProfileRequestDto` JSON | `UpdateProfileResponseDto` |
 | GET | `/api/site/metadata` | No | None | `SiteMetadataResponseDto` |
 | GET | `/api/library/{id}` | No | Resource ID | `ResourceDetailResponseDto` |
@@ -40,6 +41,7 @@ Successful responses use HTTP 200 except flag-report, work, and alias creation, 
 | DELETE | `/api/profile/collections/{collectionId}` | Yes | Collection ID; no body | `DeleteCollectionResponseDto` |
 | DELETE | `/api/profile/collections/{collectionId}/items/{resourceId}` | Yes | IDs; no body | `RemoveCollectionItemResponseDto` |
 | PATCH | `/api/admin/users/{userId}/type` | Admin | `UpdateUserTypeRequestDto` JSON | `UpdateUserTypeResponseDto` |
+| PATCH | `/api/admin/users/{email}/type` | Admin | `UpdateUserTypeRequestDto` JSON | `UpdateUserTypeResponseDto` |
 | GET | `/api/flag-report-reasons` | No | None | `FlagReportReasonsResponseDto` |
 | POST | `/api/library/{id}/flags` | No | `CreateFlagReportRequestDto` JSON | `CreateFlagReportResponseDto` (201) |
 | GET | `/api/admin/flag-reports` | Admin | Optional `status` query: `pending` (default) or `resolved` | `FlagReportsResponseDto` |
@@ -123,11 +125,11 @@ Upload sorting uses source-file modification time in epoch seconds, falling back
 
 ## Profile, Favorites, and Collections
 
-`GET /api/profile` defaults to the current user and returns 401 when not signed in, including sessions for deleted users. `GET /api/profile/{id}` accepts an explicit user ID without requiring login and returns 404 if that user does not exist.
+`GET /api/profile` defaults to the current user and returns 401 when not signed in, including sessions for deleted users. `GET /api/profile/{id}` and `GET /api/profile/{email}` look up a user by numeric ID or case-insensitive email without requiring login and return 404 if that user does not exist.
 
 Both routes return the requested user's profile and uploads, sorted by descending resource ID. Other viewers see only approved uploads; the owner sees every non-deleted upload, including unmoderated, rejected, and replaced ones, each with a `status_message`. Only a signed-in user requesting their own profile receives their email, favorites, and collections. For guests, invalid sessions, and other-user requests, the `Email` field and the `favorites` and `collections` keys are omitted entirely, regardless of collection `Public` flags.
 
-Owner favorites sort by `FavoritedAt` descending; collections sort by name; collection items sort by membership ID. The profile payload omits favorite timestamps and collection-member order/annotation fields. The TypeScript client preserves `getProfile()` and `getProfile(options)` for the owner response; `getProfile(userId, options)` returns the public or owner response according to the session.
+Owner favorites sort by `FavoritedAt` descending; collections sort by name; collection items sort by membership ID. The profile payload omits favorite timestamps and collection-member order/annotation fields. The TypeScript client preserves `getProfile()` and `getProfile(options)` for the owner response; `getProfile(userIdOrEmail, options)` returns the public or owner response according to the session.
 
 - Profile PATCH uses `{name}` to set the current user's display name and returns `{user: UserDto}`. A trimmed nonempty name of at most 255 characters is required. Invalid names return 400; logged-out requests return 401; a missing current user returns 404.
 - Favorite POST toggles and returns `{is_favorite: boolean}`. It is not safe to blindly retry.
@@ -144,7 +146,9 @@ Collection authorization is ownership-based regardless of `Public`. There are no
 
 The SQL and JSON schemas use a `UserType` enum with `regular`, `moderator`, and `admin`; new database users default to `regular`, while the seeded `Local Admin` is `admin`. Existing JSON database schema-version-7 accounts migrate to `regular`, except user ID 1, which remains/becomes `admin`.
 
-`PATCH /api/admin/users/{userId}/type` accepts `{"user_type":"moderator"}` or `{"user_type":"regular"}` and returns `{ "user_id": number, "user_type": "regular" | "moderator" }`. Only a signed-in admin can call it. Anonymous requests return 401, signed-in non-admin requests return 403, unknown users return 404, and invalid input returns 400. Admin users cannot be demoted through this endpoint, and the endpoint cannot grant admin status.
+`PATCH /api/admin/users/{userId}/type` also accepts a case-insensitive email address in place of the numeric ID. Both routes accept `{"user_type":"moderator"}` or `{"user_type":"regular"}` and return `{ "user_id": number, "user_type": "regular" | "moderator" }`. Only a signed-in admin can call them. Anonymous requests return 401, signed-in non-admin requests return 403, unknown users return 404, and invalid input returns 400. Neither route can demote an admin or grant admin status.
+
+The TypeScript client's `updateUserType(userIdOrEmail, request, options)` accepts either identifier.
 
 ## Flag Reports
 

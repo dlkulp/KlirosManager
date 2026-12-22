@@ -19,7 +19,7 @@ Build a locally run score-upload and analysis application rooted in `server/`. A
 - Return upload details, OCR text and status, possible matches, and inferred metadata as JSON; render those results in the browser.
 - Insert each upload into the `resource` table in `db.json`, including its pHash and local file location, so later uploads can compare against it.
 - Include a `DataManager` backed by local `db.json` and a `SettingsManager` backed by a local settings file with defaults and an extensible settings structure.
-- Initial settings are `storage_folder` and `max_hamming_distance`.
+- Initial settings are `storage_folder` and `duplicate_max_hamming_distance`.
 - Include a hard-coded local demo user with instant login and logout; this is not real authentication.
 - Provide a signed-in `/profile` page with the user's name, join date, uploads, and owned collections; allow renaming/deleting collections and removing individual items.
 - Require a demo login to open the import wizard, process uploads, update metadata, or delete a work; guests can browse but do not see those controls.
@@ -69,7 +69,7 @@ Initialize one local demo user with a `JoinedAt` timestamp and associate uploade
 
 - Load settings from a local settings file and provide defaults when it does not yet exist.
 - `storage_folder`: configurable local directory for GUID-named uploaded files. Resolve it consistently and create it when needed.
-- `max_hamming_distance`: non-negative threshold used to classify pHash results as possible matches.
+- `duplicate_max_hamming_distance`: non-negative threshold used to classify pHash results as possible matches.
 - Keep settings lookup/default handling extensible so later settings can be added without changing upload routes or processing callers.
 - Do not add cloud configuration, secrets, or remote settings storage.
 

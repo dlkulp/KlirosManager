@@ -21,7 +21,7 @@ The user must be logged in. The server runs these checks in order and stops at t
 7. **Process the page.** The server:
    - makes thumbnails;
    - extracts the text: from the PDF's text layer for MuseScore, Sibelius or LilyPond PDFs, otherwise with OCR;
-   - finds visual matches within `max_hamming_distance` (default 10);
+   - finds visual matches within `duplicate_max_hamming_distance` (default 10);
    - infers metadata (for example Tone or Style) from the text.
 8. **Save.** It stores the file and thumbnails and inserts a `resource` row. The title is the first line of text, or the file name if there is none. The response is `status: "created"`, with the resource and its `metadata` in `upload`, OCR text in `debug`, and matches.
 
@@ -29,7 +29,7 @@ The user must be logged in. The server runs these checks in order and stops at t
 
 The user corrects the title and metadata. The server saves them, then ranks similar resources by:
 
-- visual hash distance (≤ `max_hamming_distance`);
+- visual hash distance (≤ `duplicate_max_hamming_distance`);
 - title similarity (≥ 72%);
 - title (≥ 50%) plus composer (≥ 85%).
 
@@ -64,7 +64,7 @@ Accept almost everything, keep it private, and let people sort it out afterwards
 5. **Record flags instead of rejecting.** Store the signals moderators need:
 
    - `not_sheet_music`: the reference distance is above `invalid_hamming_distance`;
-   - `near_duplicate`: the visual distance is ≤ `max_hamming_distance`, or the visual hash is exactly the same;
+   - `near_duplicate`: the visual distance is ≤ `duplicate_max_hamming_distance`, or the visual hash is exactly the same;
    - `no_text`: OCR or text extraction found nothing;
    - `title_match`: the title or alias matches an existing work (see [Works](#works-grouping-different-versions-of-the-same-piece)).
 

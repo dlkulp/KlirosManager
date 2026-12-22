@@ -29,6 +29,13 @@ type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type CreatedFields = "status" | "upload" | "matches" | "debug" | "errors";
 
+export type UserLookupContractAssertions = [
+  Assert<Equal<Parameters<HandoffApi["getProfile"]>[0], number | string>>,
+  Assert<Equal<Parameters<FrontendApi["getProfile"]>[0], number | string>>,
+  Assert<Equal<Parameters<HandoffApi["updateUserType"]>[0], number | string>>,
+  Assert<Equal<Parameters<FrontendApi["updateUserType"]>[0], number | string>>,
+];
+
 export type ImportCreatedContractAssertions = [
   Assert<Equal<keyof HandoffCreated, CreatedFields>>,
   Assert<Equal<HandoffCreated["upload"], HandoffResource>>,
