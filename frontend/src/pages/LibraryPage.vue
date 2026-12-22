@@ -26,7 +26,7 @@
       </section>
       <section id="card-container" :class="`col-9 ${emptyMessage ? 'self-center' : ''}`">
         <p class="text-center" v-if="emptyMessage">{{ emptyMessage }}</p>
-        <ScoreGrid v-if="allWorks" justify="center" :large-items="true" :score-arr="allWorks"></ScoreGrid>
+        <ScoreGrid :skeleton="loading" justify="center" :large-items="true" :score-arr="allWorks || []"></ScoreGrid>
         <q-pagination
           v-if="pageCount > 1"
           v-model="page"
@@ -71,12 +71,14 @@ let requestSequence = 0;
 const query = ref<string>("");
 const facets = ref<SearchFacetsResponseDto>();
 const searchFacets = reactive<Record<string, string>>({});
+const loading = ref<boolean>(true);
 
 watch([query, searchFacets], async() => {
   loadWorks();
 });
 
 const loadWorks = debounce(async () => {
+  loading.value = true;
   const sequence = ++requestSequence;
   emptyMessage.value = "";
   try {
@@ -88,10 +90,12 @@ const loadWorks = debounce(async () => {
     if (allWorks.value.length === 0) {
       emptyMessage.value = "Lord, have mercy! No results found. Perhaps try searching again, and again, in peace.";
     }
+    loading.value = false;
   } catch {
     if (sequence !== requestSequence) return;
     allWorks.value = undefined;
     emptyMessage.value = "Library could not be loaded.";
+    loading.value = false;
   }
 }, 500);
 

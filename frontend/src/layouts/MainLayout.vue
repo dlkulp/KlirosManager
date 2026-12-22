@@ -1,5 +1,5 @@
 <template>
-  <q-layout view="lHh Lpr lFf">
+  <q-layout view="hHh lpR fFf">
     <q-header elevated>
       <q-toolbar >
         <q-btn
@@ -15,6 +15,12 @@
 
         <q-btn v-if="!store.user" outline color="white" icon="login" v-on:click="login()">&nbsp;&nbsp;Login</q-btn>
         <span v-else>
+            <q-btn icon="shield" flat class="q-mr-sm" to="/moderation" v-if="store.user.user.UserType == 'moderator' || store.user.user.UserType == 'admin'">
+              &nbsp;Moderation
+            </q-btn>
+            <q-btn icon="supervisor_account" flat class="q-mr-sm" to="/admin" v-if="store.user.user.UserType == 'admin'">
+              &nbsp;Admin
+            </q-btn>
           <q-btn-dropdown color="white" text-color="primary" class="text-capitalize" :label="store.user.user.Name" aria-haspopup="menu">
             <q-list role="menu">
               <q-item v-close-popup exact :to="`/profile/${store.user.user.UserID}`">

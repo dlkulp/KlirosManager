@@ -1,8 +1,9 @@
 <template>
-  <q-btn flat class="item q-pt-sm q-pb-md" :width="large ? '390px' : 'unset'" :to="score.detail_url">
+  <q-btn flat class="item q-pt-sm q-pb-md" :width="large ? '390px' : 'unset'" :to="score?.detail_url">
     <q-card>
       <q-card-section>
         <img
+          v-if="!skeleton && score"
           :src="score.thumbnail_url || ''"
           :srcset="score.thumbnail_srcset || ''"
           sizes="(max-width: 600px) 45vw, (max-width: 900px) 30vw, 300px"
@@ -10,10 +11,17 @@
           loading="lazy"
           :width="large ? 350 : 232"
            />
+        <q-skeleton v-else square :width="large ? '350px' : '232px'" :height="large ? '452px' : '300px;'" />
       </q-card-section>
       <q-card-section class="title-section column justify-center">
-        <div class="text-center">{{ score.title || score.OriginalName || "Untitled" }}</div>
-        <p text-caption class="light text-weight-thin">{{ getAttribution(score.metadata) }}</p>
+        <div class="text-center">
+          <span v-if="!skeleton && score">{{ score.title || score.OriginalName || "Untitled" }}</span>
+          <q-skeleton v-else type="text"></q-skeleton>
+        </div>
+        <p text-caption class="light text-weight-thin">
+          <span v-if="!skeleton && score">{{ getAttribution(score.metadata) }}</span>
+          <q-skeleton v-else type="text"></q-skeleton>
+        </p>
       </q-card-section>
     </q-card>
   </q-btn>
@@ -44,12 +52,14 @@
 import { MetadataDto, ResourceWithMetadataDto } from '@/types/api-client';
 
 export interface ScorePreviewProps {
-  score: ResourceWithMetadataDto;
+  score?: ResourceWithMetadataDto;
   large?: boolean;
+  skeleton?: boolean;
 }
 
 withDefaults(defineProps<ScorePreviewProps>(), {
-  large: false
+  large: false,
+  skeleton: false
 });
 
 function getAttribution(metaData: MetadataDto) {

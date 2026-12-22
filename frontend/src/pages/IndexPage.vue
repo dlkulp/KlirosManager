@@ -7,7 +7,7 @@
     <q-card class="q-mt-xl">
       <q-card-section class="row justify-center">
         <div class="text-h6">This is a free and open source project to make finding Orthodox music faster and easier. Uploaded scores are revied by our mod team and searchable by multiple metadata fields. Add scores to collections, star them, or download them as you need for your choir. Making a free account allows you to upload your scores and easily share them with others.</div>
-        <q-btn flat to="/library" color="primary">Browse full library →</q-btn>
+        <q-btn class="q-mt-md" outline to="/library" color="primary">Browse full library →</q-btn>
       </q-card-section>
       <q-card-section>
         <div id="card-container" class="flex justify-center">
