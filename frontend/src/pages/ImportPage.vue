@@ -46,7 +46,7 @@
                         color="secondary"
                         @click="upload(file)"
                       >
-                      Upload
+                      &nbsp;&nbsp;Upload
                     </q-btn>
                     <q-btn
                         v-if="canUpload && uploadDuplicate"

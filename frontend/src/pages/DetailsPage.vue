@@ -38,17 +38,17 @@
         <div id="score" class="col-xs-12 col-md-9 col-xl-10">
           <PdfViewer
               v-if="detail"
-              :source="detail.file_url"
-              style="width: 98%; margin:auto;"
-              layout="single"
+              :src="detail.file_url"
+              style="width: 98%; height: 850px; margin:auto;"
+              />
+              <!-- layout="single"
               :show-thumbnails="false"
               :enable-search="false"
               :enable-download="false"
               :lazy="true"
               :virtualization="true"
               :text-layer="false"
-              theme="auto"
-            />
+              theme="auto" -->
         </div>
         <div id="info" class="col-xs-12 col-md-3 col-xl-2 q-pa-md text-body2">
           <h6>Uploaded by:</h6>
@@ -196,8 +196,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { ResourceDetailResponseDto, KlirosApi, UpdateResourceRequestDto, JsonValue, CreateFlagReportRequestDto, FlagReportReasonsResponseDto, ResourceCollectionRequestDto, ProfileCollectionDto } from "@/types/api-client";
 import { store } from "@/helpers/store";
-import { PdfViewer } from "vue-pdfz";
-import "vue-pdfz/style.css";
+import PdfViewer from "@/components/PdfViewer.vue";
 import { useRouter } from "vue-router";
 import { useQuasar } from "quasar";
 import EditScore from "@/components/EditScore.vue";

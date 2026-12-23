@@ -25,9 +25,9 @@
   },
   "dependencies": {
     "@quasar/extras": "^2.1.0",
+    "@tato30/vue-pdf": "^2.3.1",
     "quasar": "^2.35.4",
     "vue": "^3.5.22",
-    "vue-pdfz": "^1.0.3",
     "vue-router": "^5.0.6"
   },
   "devDependencies": {
